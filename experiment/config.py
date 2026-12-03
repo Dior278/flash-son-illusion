@@ -81,7 +81,7 @@ RESPONSE_KEYS = {"Digit1": 1, "Numpad1": 1, "Digit2": 2, "Numpad2": 2}  # touche
 
 # Latence d'affichage supposée : une image dessinée dans le rappel
 # requestAnimationFrame de timestamp t est affichée vers t + N périodes.
-# 1 est une valeur typique ; à ajuster avec tools/timing-check (photodiode + micro).
+# 1 est une valeur typique ; à ajuster avec timing-check.html (photodiode + micro).
 DISPLAY_LATENCY_FRAMES = 1
 
 # ---------------------------------------------------------------------------
@@ -109,9 +109,6 @@ SHARED_TOKEN = ""
 UPLOAD_RETRY_DELAYS_S = [0, 1, 2, 4]   # tentatives et attentes entre elles (s)
 UPLOAD_TIMEOUT_S = 15
 UPLOAD_MAX_BYTES = 200_000            # même limite côté serveur
-
-# Copie de secours dans le navigateur (localStorage) après chaque essai ; les
-# sessions non envoyées sont renvoyées discrètement à la visite suivante.
 
 # Colonnes du fichier CSV (une ligne par essai), dans l'ordre.
 CSV_COLUMNS = [

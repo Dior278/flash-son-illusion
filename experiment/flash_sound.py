@@ -1,30 +1,20 @@
-"""Illusion flash-son (« double flash ») -- expérience en ligne, écrite en Python.
+"""Illusion flash-son (« double flash ») : expérience en ligne écrite en Python.
 
 Référence : Shams, L., Kamitani, Y. & Shimojo, S. (2000). What you see is what
 you hear. Nature, 408, 788. https://doi.org/10.1038/35048669
 
-Ce script tourne DANS LE NAVIGATEUR du participant grâce à Pyodide (CPython
-compilé en WebAssembly). Il pilote directement les API du navigateur :
-  * <canvas> + requestAnimationFrame  -> flashs synchronisés au rafraîchissement de l'écran
-  * Web Audio API (AudioContext)       -> bips programmés à l'échantillon près
-  * localStorage / fetch               -> copie de secours + envoi automatique des données
-                                         (Google Apps Script, voir docs/DEPLOIEMENT.md)
+Ce script tourne DANS LE NAVIGATEUR grâce à Pyodide (CPython compilé en WebAssembly)
+et pilote directement les API du navigateur : <canvas> + requestAnimationFrame pour
+les flashs, Web Audio pour les bips, localStorage + fetch pour la copie de secours et
+l'envoi des données (Google Apps Script, voir docs/DEPLOIEMENT.md).
 
-Principe de synchronisation audio-visuelle (voir docs/TECHNIQUE.md, section « Timing ») :
+Synchronisation son-image (détails dans docs/TECHNIQUE.md, section « Timing ») :
   1. on estime la période de rafraîchissement de l'écran (médiane de 120 images) ;
-  2. ~250 ms avant le flash, dans un rappel requestAnimationFrame de timestamp t,
-     on fixe l'image du flash sur la grille des rafraîchissements : T = t + k * période ;
-  3. on convertit l'instant d'affichage prévu (T + latence d'affichage) dans
-     l'horloge audio (AudioContext.getOutputTimestamp) et on programme les bips à
-     l'avance (AudioBufferSourceNode.start(t_audio)) : pas de gigue liée à Python ;
-  4. le flash est dessiné dans le rappel requestAnimationFrame correspondant, et on
-     enregistre ce qui s'est réellement passé (retard du flash, images perdues,
-     avance de programmation du son, dérive des horloges...).
-
-Comme dans le script « beep_flash.py » du cours (PCBS), un essai est décrit par
-une liste d'événements (instant, stimulus) relatifs au premier flash.
+  2. ~250 ms avant le flash, on fixe son image sur la grille des rafraîchissements ;
+  3. on convertit l'instant d'affichage prévu dans l'horloge audio et on programme
+     les bips à l'avance (pas de gigue liée à Python) ;
+  4. on enregistre ce qui s'est réellement passé (retard du flash, images perdues...).
 """
-
 import asyncio
 import csv
 import gc
@@ -34,7 +24,6 @@ import math
 import random
 import re
 import statistics
-import time
 
 import js
 from js import document, window, performance
@@ -260,7 +249,6 @@ class Audio:
         except Exception:
             self.ctx = AC.new()
         self.out = self.ctx.createGain()
-        self.out.gain.value = 1.0
         self.out.connect(self.ctx.destination)
         self.sample_rate = float(self.ctx.sampleRate)
         self.beep = self.make_tone(C.BEEP_FREQ_HZ, C.BEEP_DURATION_MS, C.BEEP_RAMP_MS, C.BEEP_GAIN)
@@ -336,7 +324,6 @@ class StimTrial:
         self.exp, self.stage, self.audio = exp, exp.stage, exp.audio
         self.nf, self.nb = n_flashes, n_beeps
         self.beep_soa = beep_soa_ms
-        self.flash_soa_target = flash_soa_ms
         self.iti = iti_ms
         self.prompt_lines = prompt_lines
         P = exp.frame_ms
@@ -379,9 +366,7 @@ class StimTrial:
         else:
             self.diag["audio_lead_ms"] = float("nan")
             self.diag["audio_scheduled_late"] = 0
-        flash_ends = (self.flash_gap_frames + self.flash_frames) * P if self.nf == 2 else self.flash_frames * P
-        if self.nf == 0:
-            flash_ends = 0
+        flash_ends = (self.flash_gap_frames + self.flash_frames) * P if self.nf else 0
         beep_ends = (self.beep_soa if self.nb == 2 else 0) + C.BEEP_DURATION_MS if self.nb else 0
         self.end_ts = self.T_draw + max(flash_ends, beep_ends) + C.POST_STIM_MS
 
@@ -398,7 +383,7 @@ class StimTrial:
             if ts >= self.plan_at:
                 self.plan(ts)
             return True
-        if ts >= self.T_draw - 2.5 * P and (not self.end_ts or ts <= self.end_ts + P):
+        if ts >= self.T_draw - 2.5 * P and ts <= self.end_ts + P:
             self.frames_in_window.append(ts)
         # extinction du disque après le bon nombre d'images
         if self.disk_visible:
@@ -587,6 +572,24 @@ class Experiment:
                 "bt", extra="<p class='lead'>L'illusion risque de disparaître. Si tu peux, change.</p>")
         self.info["audio_device"] = dev
 
+    async def unlock_audio(self, button_id):
+        """Attend le clic, crée l'audio et passe en plein écran (les deux DOIVENT se faire pendant le clic)."""
+        def unlock(_):
+            self.audio = Audio()
+            self.audio.resume()
+            try:
+                el = document.documentElement
+                if hasattr(el, "requestFullscreen"):
+                    el.requestFullscreen()
+                elif hasattr(el, "webkitRequestFullscreen"):
+                    el.webkitRequestFullscreen()
+            except Exception:
+                pass
+            return True
+        await self.click([button_id], before=unlock)
+        await asyncio.sleep(0.6)  # laisser le temps au plein écran de s'installer
+        self.stage.resize()
+
     async def screen_setup(self):
         set_phase("setup")
         self.stage.show_html("""
@@ -599,23 +602,7 @@ class Experiment:
           </ul>
           <button id="go" class="primary">Plein écran et son</button>
         </div>""")
-
-        def unlock(_):
-            # Ces deux appels DOIVENT être faits pendant le clic (règle des navigateurs).
-            self.audio = Audio()
-            self.audio.resume()
-            try:
-                el = document.documentElement
-                if hasattr(el, "requestFullscreen"):
-                    el.requestFullscreen()
-                elif hasattr(el, "webkitRequestFullscreen"):
-                    el.webkitRequestFullscreen()
-            except Exception:
-                pass
-            return True
-        await self.click(["go"], before=unlock)
-        await asyncio.sleep(0.6)  # laisser le temps au plein écran de s'installer
-        self.stage.resize()
+        await self.unlock_audio("go")
 
     async def screen_sound_check(self):
         set_phase("soundcheck")
@@ -943,26 +930,22 @@ class Experiment:
     # -- déroulement complet --------------------------------------------------------
     def shuffled_main(self):
         main = [t for t in self.trials if t["block"] == "main"]
-        best = None
-        for _ in range(2000):
+        for _ in range(2000):   # on remélange jusqu'à respecter la limite de répétitions d'une condition
             self.rng.shuffle(main)
             run, worst = 1, 1
             for a, b in zip(main[:-1], main[1:]):
                 run = run + 1 if a["condition"] == b["condition"] else 1
                 worst = max(worst, run)
             if worst <= C.MAX_SAME_CONDITION_IN_A_ROW:
-                best = list(main)
                 break
-        if best is None:
-            best = list(main)
         if PARAMS.get("short") == "1":   # mode test rapide : 1 essai par condition
             seen, short = set(), []
-            for t in best:
+            for t in main:
                 if t["condition"] not in seen:
                     seen.add(t["condition"])
                     short.append(t)
-            best = short
-        return best
+            return short
+        return main
 
     async def run(self):
         if C.APPS_SCRIPT_URL:   # garder une référence : asyncio ne garde les tâches que faiblement
@@ -1027,22 +1010,12 @@ class Experiment:
              permet de mesurer le décalage réel son-image (ex. Black Box ToolKit, ou un smartphone filmant à 240 im/s).</p>
           <p>Échap pour arrêter.</p><button id="go" class="primary">Démarrer (plein écran)</button></div>""")
 
-        def unlock(_):
-            self.audio = Audio()
-            self.audio.resume()
-            try:
-                document.documentElement.requestFullscreen()
-            except Exception:
-                pass
-            return True
-        await self.click(["go"], before=unlock)
-        await asyncio.sleep(0.6)
-        self.stage.resize()
+        await self.unlock_audio("go")
         await self.estimate_refresh()
         set_phase("timing_run")
         P = self.frame_ms
         n_on = max(1, int(round(100 / P)))
-        state = dict(next_plan=None, T=None, on=0, k=0, stop=False, late=[], drops=0, last=None)
+        state = dict(next_plan=None, T=None, on=0, stop=False, late=[], drops=0, last=None)
 
         def h(ts):
             st = self.stage
@@ -1080,7 +1053,6 @@ class Experiment:
         set_phase("done")
 
 
-
 async def main():
     trials_text = open("trials.csv", encoding="utf-8").read()
     exp = Experiment(trials_text)
@@ -1092,8 +1064,7 @@ async def main():
             await exp.run()
     except Exception as e:
         js.console.error("Erreur : " + repr(e))
-        set_phase("error")
         if PARAMS.get("mode") != "timing":
             await exp.screen_end(error=e)
-            set_phase("error")
+        set_phase("error")
         raise

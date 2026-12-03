@@ -10,8 +10,6 @@ avec une copie temporaire du projet dont APPS_SCRIPT_URL pointe vers le faux ser
 Usage : python tests/test_upload.py [--out DOSSIER]
 """
 import argparse
-import csv
-import io
 import json
 import os
 import re
@@ -61,7 +59,8 @@ def main():
     shutil.copytree(ROOT, proj, ignore=shutil.ignore_patterns(".git", "tests", "data", "analysis", "__pycache__"))
     cfg = os.path.join(proj, "experiment", "config.py")
     txt = open(cfg, encoding="utf-8").read()
-    txt = txt.replace('APPS_SCRIPT_URL = ""', f'APPS_SCRIPT_URL = "{mock.url}"').replace('SHARED_TOKEN = ""', 'SHARED_TOKEN = "test-token"')
+    txt = re.sub(r'(?m)^APPS_SCRIPT_URL = .*$', f'APPS_SCRIPT_URL = "{mock.url}"', txt)
+    txt = txt.replace('SHARED_TOKEN = ""', 'SHARED_TOKEN = "test-token"')
     open(cfg, "w", encoding="utf-8").write(txt)
     web = serve(proj)
     url = f"http://127.0.0.1:{web.server_address[1]}/index.html?short=1&debug=1"
@@ -96,7 +95,6 @@ def main():
         r["page"].close()
 
         r, reqs = session("nocors", "réponse sans CORS")
-        modes = [q["headers"].get("Content-Type", "") for q in reqs]
         expect(r["upload"] == "unconfirmed" and len(reqs) == len(C.UPLOAD_RETRY_DELAYS_S) + 1,
                f"sans CORS : {len(C.UPLOAD_RETRY_DELAYS_S)} essais + 1 repli no-cors, statut « non confirmé »")
         expect(not r["dl_visible"], "sans CORS : pas de bouton (données reçues par le serveur)")
