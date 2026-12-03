@@ -49,12 +49,5 @@ Conclusion : pour compter des événements rapides, le cerveau fait surtout conf
 
 [Plan et hypothèses](docs/PLAN.md) · [Technique et timing](docs/TECHNIQUE.md) · [Données et sécurité](docs/DONNEES.md) · [Mise en ligne](docs/DEPLOIEMENT.md)
 
-## Mon expérience de programmation
-
-*(À compléter par l'auteur, quelques lignes suffisent.)*
-- **Avant le cours :** *(langages déjà utilisés, niveau, projets éventuels)* …
-- **Ce que j'ai appris** *(pendant le cours, en codant ce projet ou seul : Python, expérience en ligne, git/GitHub, statistiques…)* : …
-- **Ce qui m'a manqué dans le cours :** …
-
 ---
 Licence MIT. Cours « Approches expérimentales de la cognition » (HSS, École polytechnique, C. Pallier).
