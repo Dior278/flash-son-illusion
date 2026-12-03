@@ -1,460 +1,31 @@
-"""Illusion flash-son (« double flash ») : expérience en ligne écrite en Python.
+"""Illusion flash-son (« double flash ») : déroulement de l'expérience, écrans, envoi des données.
 
 Référence : Shams, L., Kamitani, Y. & Shimojo, S. (2000). What you see is what
 you hear. Nature, 408, 788. https://doi.org/10.1038/35048669
 
-Ce script tourne DANS LE NAVIGATEUR grâce à Pyodide (CPython compilé en WebAssembly)
-et pilote directement les API du navigateur : <canvas> + requestAnimationFrame pour
-les flashs, Web Audio pour les bips, localStorage + fetch pour la copie de secours et
-l'envoi des données (Google Apps Script, voir docs/DEPLOIEMENT.md).
-
-Synchronisation son-image (détails dans docs/TECHNIQUE.md, section « Timing ») :
-  1. on estime la période de rafraîchissement de l'écran (médiane de 120 images) ;
-  2. ~250 ms avant le flash, on fixe son image sur la grille des rafraîchissements ;
-  3. on convertit l'instant d'affichage prévu dans l'horloge audio et on programme
-     les bips à l'avance (pas de gigue liée à Python) ;
-  4. on enregistre ce qui s'est réellement passé (retard du flash, images perdues...).
+Ce code tourne DANS LE NAVIGATEUR grâce à Pyodide (CPython compilé en WebAssembly).
+Modules : browser.py (canvas, rAF, clavier, audio), stimulus.py (un essai),
+flash_sound.py (ce fichier : écrans, blocs d'essais, CSV et envoi vers Google Apps Script,
+voir docs/DEPLOIEMENT.md), config.py (réglages).
 """
 import asyncio
 import csv
 import gc
 import io
 import json
-import math
 import random
 import re
 import statistics
 
 import js
-from js import document, window, performance
+from js import document, window
 from pyodide.ffi import create_proxy, create_once_callable, to_js
 
 import config as C
+from browser import (PARAMS, DEBUG, Stage, FrameLoop, Keyboard, Audio, is_null, js_obj, log,
+                     set_phase, esc, now_iso, fmt, loop)
+from stimulus import StimTrial
 
-
-# ---------------------------------------------------------------------------
-# Utilitaires
-# ---------------------------------------------------------------------------
-
-def is_null(x):
-    """Vrai pour None, JavaScript null (pyodide.ffi.jsnull, Pyodide >= 0.27) ou undefined."""
-    return x is None or type(x).__name__ == "JsNull"
-
-
-def js_obj(d):
-    """Convertit un dict Python en objet JavaScript."""
-    return to_js(d, dict_converter=js.Object.fromEntries)
-
-
-def url_params():
-    p = js.URLSearchParams.new(window.location.search)
-    return {k: p.get(k) for k in ("short", "debug", "mode") if p.has(k)}
-
-
-PARAMS = url_params()
-DEBUG = PARAMS.get("debug") == "1"
-
-
-def log(*args):
-    if DEBUG:
-        js.console.log("[flash-son]", *[str(a) for a in args])
-
-
-def set_phase(name):
-    """Expose la phase en cours (utilisé par le test automatique headless)."""
-    document.body.dataset.phase = name
-
-
-def esc(s):
-    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            .replace('"', "&quot;"))
-
-
-def now_iso():
-    return js.Date.new().toISOString()
-
-
-def fmt(x, nd=2):
-    if x is None:
-        return ""
-    if isinstance(x, float):
-        if math.isnan(x):
-            return ""
-        return f"{x:.{nd}f}"
-    return x
-
-
-def loop():
-    return asyncio.get_event_loop()
-
-
-# ---------------------------------------------------------------------------
-# Écran : canvas plein écran (stimuli) + calque HTML (consignes, formulaires)
-# ---------------------------------------------------------------------------
-
-class Stage:
-    def __init__(self):
-        self.canvas = document.getElementById("stage")
-        self.ui = document.getElementById("ui")
-        self.ctx = self.canvas.getContext("2d", js_obj({"alpha": False}))
-        self.progress = None
-        self._resize_proxy = create_proxy(lambda *a: self.resize())
-        window.addEventListener("resize", self._resize_proxy)
-        self.resize()
-
-    def resize(self):
-        self.dpr = window.devicePixelRatio or 1
-        self.W = window.innerWidth
-        self.H = window.innerHeight
-        self.canvas.width = int(self.W * self.dpr)
-        self.canvas.height = int(self.H * self.dpr)
-        self.canvas.style.width = f"{self.W}px"
-        self.canvas.style.height = f"{self.H}px"
-        self.ctx.setTransform(self.dpr, 0, 0, self.dpr, 0, 0)
-        self.clear()
-
-    # --- calque HTML ---
-    def show_html(self, html):
-        self.ui.innerHTML = html
-        self.ui.style.display = "flex"
-        self.ui.scrollTop = 0
-        document.body.classList.remove("task")
-
-    def hide_html(self):
-        self.ui.style.display = "none"
-        self.ui.innerHTML = ""
-        document.body.classList.add("task")
-
-    # --- dessin sur le canvas (unités : pixels CSS ; tailles en fraction de hauteur) ---
-    def clear(self, fixation=True):
-        c = self.ctx
-        c.fillStyle = C.BACKGROUND_COLOR
-        c.fillRect(0, 0, self.W, self.H)
-        if self.progress is not None:
-            c.fillStyle = "#1c1c1c"
-            c.fillRect(0, 0, self.W, 4)
-            c.fillStyle = "#3a3a3a"
-            c.fillRect(0, 0, self.W * self.progress, 4)
-        if fixation:
-            self.fixation()
-
-    def fixation(self):
-        c = self.ctx
-        s = C.FIXATION_SIZE_H * self.H / 2
-        cx, cy = self.W / 2, self.H / 2
-        c.strokeStyle = C.FIXATION_COLOR
-        c.lineWidth = max(2, self.H * 0.004)
-        c.beginPath()
-        c.moveTo(cx - s, cy)
-        c.lineTo(cx + s, cy)
-        c.moveTo(cx, cy - s)
-        c.lineTo(cx, cy + s)
-        c.stroke()
-
-    def disk(self):
-        c = self.ctx
-        r = C.DISK_DIAMETER_H * self.H / 2
-        c.fillStyle = C.DISK_COLOR
-        c.beginPath()
-        c.arc(self.W / 2, self.H / 2 + C.DISK_Y_OFFSET_H * self.H, r, 0, 2 * math.pi)
-        c.fill()
-
-    def text(self, lines, y_frac=0.5, size_frac=0.045, color="#e8e8e8"):
-        c = self.ctx
-        c.fillStyle = color
-        c.textAlign = "center"
-        c.textBaseline = "middle"
-        size = max(16, int(self.H * size_frac))
-        c.font = f"{size}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
-        y0 = self.H * y_frac - (len(lines) - 1) * size * 0.75
-        for i, line in enumerate(lines):
-            c.fillText(line, self.W / 2, y0 + i * size * 1.5)
-
-
-# ---------------------------------------------------------------------------
-# Boucle d'images (requestAnimationFrame) : le gestionnaire Python est appelé
-# de façon SYNCHRONE dans chaque rappel rAF, au rythme de l'écran.
-# ---------------------------------------------------------------------------
-
-class FrameLoop:
-    def __init__(self):
-        self.handler = None
-        self.pending = False      # une seule chaîne de rappels rAF à la fois
-        self._proxy = create_proxy(self._on_frame)
-
-    def run(self, handler):
-        """handler(ts) -> True pour continuer, False pour s'arrêter."""
-        self.handler = handler
-        if not self.pending:
-            self.pending = True
-            window.requestAnimationFrame(self._proxy)
-
-    def _on_frame(self, ts):
-        self.pending = False
-        h = self.handler
-        if h is None:
-            return
-        try:
-            keep = h(ts)
-        except Exception as e:  # on ne veut jamais bloquer la boucle silencieusement
-            js.console.error("Erreur dans la boucle d'images : " + repr(e))
-            keep = False
-        if keep:
-            self.pending = True
-            window.requestAnimationFrame(self._proxy)
-        elif self.handler is h:
-            self.handler = None
-
-
-# ---------------------------------------------------------------------------
-# Clavier
-# ---------------------------------------------------------------------------
-
-class Keyboard:
-    def __init__(self):
-        self.waiter = None
-        self._proxy = create_proxy(self._on_key)
-        document.addEventListener("keydown", self._proxy)
-
-    def _on_key(self, ev):
-        if self.waiter is None:
-            return
-        fut, codes = self.waiter
-        code = ev.code
-        if code in codes or (code == "" and ev.key in codes):
-            ev.preventDefault()
-            self.waiter = None
-            document.body.dataset.waiting = ""
-            if not fut.done():
-                fut.set_result((code, float(ev.timeStamp)))
-
-    async def wait(self, codes):
-        fut = loop().create_future()
-        self.waiter = (fut, set(codes))
-        document.body.dataset.waiting = ",".join(sorted(codes))  # utilisé par le test automatique
-        return await fut
-
-
-# ---------------------------------------------------------------------------
-# Audio : Web Audio API
-# ---------------------------------------------------------------------------
-
-class Audio:
-    def __init__(self):
-        AC = getattr(window, "AudioContext", None) or getattr(window, "webkitAudioContext", None)
-        if AC is None:
-            raise RuntimeError("Ce navigateur ne gère pas la Web Audio API.")
-        try:
-            self.ctx = AC.new(js_obj({"latencyHint": "interactive"}))
-        except Exception:
-            self.ctx = AC.new()
-        self.out = self.ctx.createGain()
-        self.out.connect(self.ctx.destination)
-        self.sample_rate = float(self.ctx.sampleRate)
-        self.beep = self.make_tone(C.BEEP_FREQ_HZ, C.BEEP_DURATION_MS, C.BEEP_RAMP_MS, C.BEEP_GAIN)
-        self.timing_tone = self.make_tone(440, 100, 5, 0.4)
-
-    def make_tone(self, freq, dur_ms, ramp_ms, amp):
-        sr = self.sample_rate
-        n = max(1, int(round(sr * dur_ms / 1000)))
-        nr = max(1, int(round(sr * ramp_ms / 1000)))
-        samples = []
-        for i in range(n):
-            env = 1.0
-            if i < nr:
-                env = 0.5 * (1 - math.cos(math.pi * i / nr))
-            elif i >= n - nr:
-                env = 0.5 * (1 - math.cos(math.pi * (n - 1 - i) / nr))
-            samples.append(amp * env * math.sin(2 * math.pi * freq * i / sr))
-        buf = self.ctx.createBuffer(1, n, sr)
-        buf.copyToChannel(js.Float32Array.new(to_js(samples)), 0)
-        return buf
-
-    def resume(self):
-        """À appeler pendant un clic (geste utilisateur), sinon le son reste bloqué."""
-        try:
-            self.ctx.resume()
-        except Exception:
-            pass
-
-    def latencies(self):
-        out_lat = getattr(self.ctx, "outputLatency", None)
-        base_lat = getattr(self.ctx, "baseLatency", None)
-        return (float(out_lat) * 1000 if out_lat is not None else float("nan"),
-                float(base_lat) * 1000 if base_lat is not None else float("nan"))
-
-    def clock_offset(self):
-        """Relation entre l'horloge audio et l'horloge de la page (ms).
-
-        Retourne (offset_ms, méthode) avec : t_audio_s = (t_perf_ms + offset_ms) / 1000,
-        où t_audio_s est l'instant à programmer pour que le son SORTE à t_perf_ms.
-        """
-        try:
-            ots = self.ctx.getOutputTimestamp()
-            ct, pt = float(ots.contextTime), float(ots.performanceTime)
-            if ct > 0 and pt > 0:
-                return ct * 1000 - pt, "outputTimestamp"
-        except Exception:
-            pass
-        out_lat, base_lat = self.latencies()
-        lat = out_lat if not math.isnan(out_lat) else (base_lat if not math.isnan(base_lat) else 0.0)
-        return float(self.ctx.currentTime) * 1000 - float(performance.now()) - lat, "currentTime-latency"
-
-    def schedule(self, buf, t_audio_s):
-        src = self.ctx.createBufferSource()
-        src.buffer = buf
-        src.connect(self.out)
-        src.start(t_audio_s)
-        return src
-
-
-# ---------------------------------------------------------------------------
-# Un essai audio-visuel, exécuté image par image dans requestAnimationFrame
-# ---------------------------------------------------------------------------
-
-class StimTrial:
-    """Présente n flashs et n bips, puis affiche la question.
-
-    Événements relatifs à l'instant d'affichage du 1er flash (t = 0) :
-      flashs : 0 et, si 2 flashs, k images plus tard (k = arrondi(SOA / période))
-      bips   : 0 et, si 2 bips, beep_soa_ms plus tard
-    """
-
-    def __init__(self, exp, n_flashes, n_beeps, beep_soa_ms, flash_soa_ms, iti_ms, prompt_lines):
-        self.exp, self.stage, self.audio = exp, exp.stage, exp.audio
-        self.nf, self.nb = n_flashes, n_beeps
-        self.beep_soa = beep_soa_ms
-        self.iti = iti_ms
-        self.prompt_lines = prompt_lines
-        P = exp.frame_ms
-        self.P = P
-        self.flash_frames = max(1, int(round(C.FLASH_DURATION_MS / P)))
-        self.flash_gap_frames = max(self.flash_frames + 1, int(round(flash_soa_ms / P))) if n_flashes == 2 else 0
-        self.fut = loop().create_future()
-        self.t_start = None
-        self.T_draw = None            # timestamp rAF prévu pour le 1er flash
-        self.flash_on = []            # timestamps rAF réels d'apparition des flashs
-        self.flash_off = []
-        self.frames_in_window = []
-        self.disk_visible = False
-        self.disk_frames_left = 0
-        self.next_flash = 0
-        self.end_ts = None
-        self.diag = {}
-        self.hidden_at_start = exp.hidden_count
-
-    # -- planification ------------------------------------------------------
-    def plan(self, ts):
-        P = self.P
-        lead_frames = max(2, int(round(C.AUDIO_LEAD_MS / P)))
-        self.T_draw = ts + lead_frames * P
-        T_vis = self.T_draw + C.DISPLAY_LATENCY_FRAMES * P  # instant prévu d'affichage
-        offset_ms, method = self.audio.clock_offset()
-        self.offset_at_plan = offset_ms
-        self.diag["audio_mapping"] = method
-        self.beep_audio_times = []
-        if self.nb > 0:
-            beep_times = [0.0] + ([float(self.beep_soa)] if self.nb == 2 else [])
-            now_ctx = float(self.audio.ctx.currentTime)
-            for bt in beep_times:
-                t_audio = (T_vis + bt + offset_ms) / 1000.0
-                self.audio.schedule(self.audio.beep, t_audio)
-                self.beep_audio_times.append(t_audio)
-            lead = (self.beep_audio_times[0] - now_ctx) * 1000
-            self.diag["audio_lead_ms"] = lead
-            self.diag["audio_scheduled_late"] = int(lead < 5)
-        else:
-            self.diag["audio_lead_ms"] = float("nan")
-            self.diag["audio_scheduled_late"] = 0
-        flash_ends = (self.flash_gap_frames + self.flash_frames) * P if self.nf else 0
-        beep_ends = (self.beep_soa if self.nb == 2 else 0) + C.BEEP_DURATION_MS if self.nb else 0
-        self.end_ts = self.T_draw + max(flash_ends, beep_ends) + C.POST_STIM_MS
-
-    # -- rappel par image ------------------------------------------------------
-    def on_frame(self, ts):
-        st = self.stage
-        P = self.P
-        if self.t_start is None:
-            self.t_start = ts
-            st.clear()
-            self.plan_at = ts + max(0, self.iti - C.AUDIO_LEAD_MS)
-            return True
-        if self.T_draw is None:
-            if ts >= self.plan_at:
-                self.plan(ts)
-            return True
-        if ts >= self.T_draw - 2.5 * P and ts <= self.end_ts + P:
-            self.frames_in_window.append(ts)
-        # extinction du disque après le bon nombre d'images
-        if self.disk_visible:
-            self.disk_frames_left -= 1
-            if self.disk_frames_left <= 0:
-                st.clear()
-                self.disk_visible = False
-                self.flash_off.append(ts)
-        # apparition des flashs
-        if self.next_flash < self.nf:
-            target = self.T_draw + (0 if self.next_flash == 0 else self.flash_gap_frames * P)
-            if ts >= target - P / 2 and not self.disk_visible:
-                st.clear()
-                st.disk()
-                self.disk_visible = True
-                self.disk_frames_left = self.flash_frames
-                self.flash_on.append(ts)
-                self.next_flash += 1
-        # fin de l'essai : affichage de la question
-        if ts >= self.end_ts and not self.disk_visible and self.next_flash >= self.nf:
-            st.clear(fixation=False)
-            st.text(self.prompt_lines)
-            self.prompt_ts = ts
-            self.finish()
-            return False
-        return True
-
-    def finish(self):
-        P = self.P
-        d = self.diag
-        d["frame_ms"] = P
-        d["refresh_hz"] = 1000.0 / P
-        d["flash_frames"] = self.flash_frames
-        if self.flash_on:
-            d["flash_late_ms"] = self.flash_on[0] - self.T_draw
-            durs = [off - on for on, off in zip(self.flash_on, self.flash_off)]
-            d["flash_dur_ms_actual"] = statistics.mean(durs) if durs else float("nan")
-            d["flash_soa_ms_actual"] = (self.flash_on[1] - self.flash_on[0]) if len(self.flash_on) > 1 else float("nan")
-        else:
-            d["flash_late_ms"] = float("nan")
-            d["flash_dur_ms_actual"] = float("nan")
-            d["flash_soa_ms_actual"] = float("nan")
-        fr = self.frames_in_window
-        ints = [b - a for a, b in zip(fr[:-1], fr[1:])]
-        d["max_frame_interval_ms"] = max(ints) if ints else float("nan")
-        d["n_dropped_frames"] = sum(max(0, int(round(i / P)) - 1) for i in ints if i > C.DROPPED_FRAME_FACTOR * P)
-        # décalage estimé son - image pour le 1er événement (négatif = son en avance)
-        if self.nb > 0:
-            ref = self.flash_on[0] if self.flash_on else self.T_draw
-            d["av_offset_est_ms"] = self.T_draw - ref
-        else:
-            d["av_offset_est_ms"] = float("nan")
-        offset_after, _ = self.audio.clock_offset()
-        d["audio_clock_drift_ms"] = offset_after - self.offset_at_plan
-        out_lat, base_lat = self.audio.latencies()
-        d["output_latency_ms"], d["base_latency_ms"] = out_lat, base_lat
-        d["audio_sample_rate"] = self.audio.sample_rate
-        d["tab_hidden"] = int(self.exp.hidden_count > self.hidden_at_start or document.visibilityState != "visible")
-        d["fullscreen"] = int(not is_null(document.fullscreenElement))
-        d["prompt_visible_ts"] = self.prompt_ts + C.DISPLAY_LATENCY_FRAMES * P
-        if not self.fut.done():
-            self.fut.set_result(d)
-
-    async def run(self):
-        self.exp.frames.run(self.on_frame)
-        return await self.fut
-
-
-# ---------------------------------------------------------------------------
-# Écrans HTML (textes courts : une idée par écran)
-# ---------------------------------------------------------------------------
 
 SAFE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 
@@ -506,7 +77,6 @@ class Experiment:
         if document.visibilityState != "visible":
             self.hidden_count += 1
 
-    # -- attente d'un clic sur un bouton -----------------------------------------
     async def click(self, ids, before=None):
         fut = loop().create_future()
         proxies = []
@@ -535,7 +105,6 @@ class Experiment:
         bid = await self.click([f"{prefix}-{i}" for i in range(len(pairs))])
         return pairs[int(bid.rsplit("-", 1)[1])][0]
 
-    # -- écrans -----------------------------------------------------------------
     async def screen_welcome(self):
         set_phase("welcome")
         self.stage.show_html("""
@@ -660,7 +229,6 @@ class Experiment:
         self.stage.show_html(f'<div class="card">{html}<p class="key"><span class="kbd">Espace</span> {after}</p></div>')
         await self.keys.wait(["Space"])
 
-    # -- enregistrement d'un essai -----------------------------------------------
     def add_row(self, block, idx, t, response, rt, diag):
         self.trial_global += 1
         nf, nb = t["n_flashes"], t["n_beeps"]
@@ -694,7 +262,6 @@ class Experiment:
                                    f"images perdues {diag.get('n_dropped_frames')}, avance son {fmt(diag.get('audio_lead_ms'), 0)} ms, "
                                    f"{diag.get('audio_mapping')}")
 
-    # -- exécution d'un bloc d'essais ---------------------------------------------
     async def run_block(self, block, trials, feedback=False, progress=False, pause_every=None, question="flashs"):
         set_phase(block)
         self.stage.hide_html()
@@ -716,7 +283,7 @@ class Experiment:
                 if await self.confirm_quit():
                     self.aborted = 1
                     return False
-                self.stage.hide_html()   # on reprend : l'essai interrompu est refait
+                self.stage.hide_html()
             response = C.RESPONSE_KEYS[code]
             self.add_row(block, i, t, response, ts - diag["prompt_visible_ts"], diag)
             if feedback:
@@ -747,7 +314,6 @@ class Experiment:
             <button id="quit">Arrêter</button> <button id="cont" class="primary">Continuer</button></div>""")
         return (await self.click(["quit", "cont"])) == "quit"
 
-    # -- données : CSV, copie de secours, envoi -------------------------------------
     def csv_text(self):
         lines = [",".join(C.CSV_COLUMNS)]
         for r in self.rows:
@@ -855,7 +421,6 @@ class Experiment:
             if status in ("confirmed", "unconfirmed", "rejected"):
                 self.mark(k, status)
 
-    # -- résultats personnels -------------------------------------------------------
     def count(self, cond, resp):
         sel = [r for r in self.rows if r["block"] == "main" and r["condition"] == cond]
         return sum(r["response"] == resp for r in sel), len(sel)
@@ -927,7 +492,6 @@ class Experiment:
                 self.mark(self.storage_key, status)
         set_phase("done")
 
-    # -- déroulement complet --------------------------------------------------------
     def shuffled_main(self):
         main = [t for t in self.trials if t["block"] == "main"]
         for _ in range(2000):   # on remélange jusqu'à respecter la limite de répétitions d'une condition
@@ -938,7 +502,7 @@ class Experiment:
                 worst = max(worst, run)
             if worst <= C.MAX_SAME_CONDITION_IN_A_ROW:
                 break
-        if PARAMS.get("short") == "1":   # mode test rapide : 1 essai par condition
+        if PARAMS.get("short") == "1":
             seen, short = set(), []
             for t in main:
                 if t["condition"] not in seen:
@@ -962,7 +526,6 @@ class Experiment:
                 <button id="retry" class="primary">Réessayer</button> <button id="go">Continuer</button></div>""")
             if await self.click(["retry", "go"]) == "retry":
                 await self.estimate_refresh()
-        # test d'écoute (1 ou 2 bips, sans flash)
         ac = [t for t in self.trials if t["block"] == "audiocheck"]
         await self.message("audiocheck_instructions",
                            "<h2>Test d'écoute</h2><p class='lead'>1 ou 2 bips ?<br>Réponds avec la touche "
@@ -986,7 +549,6 @@ class Experiment:
             if await self.click(["retry", "go"]) == "go":
                 break
             attempt += 1
-        # consignes + entraînement
         await self.message("instructions", """<h2>Ta mission</h2>
             <div class="demo"><div class="cross">+</div><div class="dot"></div></div>
             <ul class="big"><li>Fixe la croix.</li><li>Compte les flashs du disque : <b>1 ou 2</b>.</li>
@@ -1000,7 +562,7 @@ class Experiment:
         await self.run_block("main", main, progress=True, pause_every=(len(main) + 1) // 2)
         await self.screen_end()
 
-    # -- mode vérification du timing (cf. xpy_check_audio_visual_timing.py du cours) ----
+    # mode de vérification du timing (cf. xpy_check_audio_visual_timing.py du cours)
     async def run_timing_check(self):
         set_phase("timing_setup")
         self.stage.show_html("""<div class="card"><h2>Vérification du timing audio-visuel</h2>

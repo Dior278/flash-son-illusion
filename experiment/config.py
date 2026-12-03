@@ -8,10 +8,8 @@ du dossier `scripts/` (création de la liste d'essais, simulation).
 EXPERIMENT_NAME = "flash-son-illusion"
 EXPERIMENT_VERSION = "2.0.0"
 
-# ---------------------------------------------------------------------------
 # Stimuli visuels (unités « hauteur d'écran », comme la version en ligne
 # PsychoPy/Pavlovia de Flanagan et al., 2025)
-# ---------------------------------------------------------------------------
 BACKGROUND_COLOR = "#000000"     # fond noir (Shams et al., 2000)
 DISK_COLOR = "#FFFFFF"           # disque blanc uniforme
 FIXATION_COLOR = "#B0B0B0"
@@ -23,9 +21,7 @@ FLASH_DURATION_MS = 17           # 17 ms = 1 image à 60 Hz (Shams et al., 2002)
 FLASH_SOA_MS = 50                # 50 ms entre deux flashs (Shams et al., 2000)
 CATCH_FLASH_SOA_MS = 150         # essais « contrôle facile » : 2 flashs bien séparés
 
-# ---------------------------------------------------------------------------
 # Stimuli auditifs
-# ---------------------------------------------------------------------------
 BEEP_FREQ_HZ = 3500              # 3,5 kHz (Shams et al., 2002)
 BEEP_DURATION_MS = 7             # 7 ms (Shams et al., 2002)
 BEEP_RAMP_MS = 1                 # rampes cosinus de 1 ms (évite les clics)
@@ -36,9 +32,7 @@ CORE_BEEP_SOA_MS = 57            # 57 ms entre deux bips (Shams et al., 2000)
 # 2 bips de 200 ms (au lieu de 57 ms) pour montrer que l'illusion dépend du timing.
 GAP_BEEP_SOA_MS = 200
 
-# ---------------------------------------------------------------------------
 # Plan expérimental (nombre de répétitions par condition) -- v2 : 58 essais
-# ---------------------------------------------------------------------------
 REPS_CORE = {          # (n_flashes, n_beeps) : répétitions (SOA bips = 57 ms)
     (1, 0): 8,
     (1, 1): 8,
@@ -60,9 +54,7 @@ AUDIO_CHECK_TRIALS = [  # (n_beeps, beep_soa_ms) : « combien de bips ? » (pas 
 ]
 MAX_SAME_CONDITION_IN_A_ROW = 3
 
-# ---------------------------------------------------------------------------
 # Questions posées (réduites au strict nécessaire pour l'analyse)
-# ---------------------------------------------------------------------------
 # Tranche d'âge : la fenêtre temporelle d'intégration audio-visuelle s'élargit avec
 # l'âge (Setti et al., 2011 ; McGovern et al., 2014) -> covariable utile, sans être identifiante.
 AGE_BRACKETS = [("18-21", "18–21 ans"), ("22-25", "22–25 ans"), ("26-35", "26–35 ans"), ("36+", "36 ans et +")]
@@ -70,9 +62,7 @@ AGE_BRACKETS = [("18-21", "18–21 ans"), ("22-25", "22–25 ans"), ("26-35", "2
 AUDIO_DEVICES = [("wired", "Casque ou écouteurs filaires"), ("speakers", "Haut-parleurs"),
                  ("bluetooth", "Bluetooth (AirPods…)")]
 
-# ---------------------------------------------------------------------------
 # Déroulement temporel d'un essai
-# ---------------------------------------------------------------------------
 ITI_MIN_MS = 700       # croix de fixation seule avant le stimulus (durée tirée au hasard)
 ITI_MAX_MS = 1100
 AUDIO_LEAD_MS = 250    # le son est programmé (Web Audio) ~250 ms avant le flash
@@ -84,15 +74,11 @@ RESPONSE_KEYS = {"Digit1": 1, "Numpad1": 1, "Digit2": 2, "Numpad2": 2}  # touche
 # 1 est une valeur typique ; à ajuster avec timing-check.html (photodiode + micro).
 DISPLAY_LATENCY_FRAMES = 1
 
-# ---------------------------------------------------------------------------
 # Contrôles de qualité enregistrés (les exclusions sont faites dans le notebook)
-# ---------------------------------------------------------------------------
 DROPPED_FRAME_FACTOR = 1.5   # une image est « perdue » si l'écart entre 2 rafraîchissements > 1,5 période
 REFRESH_ESTIMATE_FRAMES = 120
 
-# ---------------------------------------------------------------------------
 # Envoi des données
-# ---------------------------------------------------------------------------
 # Les réponses sont envoyées AUTOMATIQUEMENT à la fin, vers une petite application
 # Google Apps Script déployée par l'expérimentateur (tools/google_apps_script.gs,
 # guide : docs/DEPLOIEMENT.md). Elle ne fait qu'AJOUTER un fichier CSV dans un dossier

@@ -15,14 +15,37 @@ import http.server
 import io
 import os
 import random
+import re
+import shutil
 import socketserver
 import sys
+import tempfile
 import threading
 import time
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "experiment"))
 import config as C  # noqa: E402
+from mock_upload_server import MockUpload  # noqa: E402
+
+# Requêtes vers le vrai Google Apps Script interceptées (doit rester vide : les tests n'envoient jamais rien de réel)
+BLOCKED = []
+
+
+def project_copy(upload_url, token=""):
+    """Copie temporaire du projet dont APPS_SCRIPT_URL pointe vers `upload_url` (jamais l'URL réelle)."""
+    tmp = tempfile.mkdtemp(prefix="flashson-test-")
+    proj = os.path.join(tmp, "proj")
+    shutil.copytree(ROOT, proj, ignore=shutil.ignore_patterns(".git", "tests", "data", "analysis", "__pycache__"))
+    cfg = os.path.join(proj, "experiment", "config.py")
+    txt = open(cfg, encoding="utf-8").read()
+    txt = re.sub(r'(?m)^APPS_SCRIPT_URL = .*$', f'APPS_SCRIPT_URL = "{upload_url}"', txt)
+    if token:
+        txt = txt.replace('SHARED_TOKEN = ""', f'SHARED_TOKEN = "{token}"')
+    open(cfg, "w", encoding="utf-8").write(txt)
+    return tmp, proj
 
 
 def serve(directory, port=0):
@@ -46,6 +69,11 @@ def launch(p, headed=False):
 def run_session(context, url, out=None, deadline_s=300, answers=("Digit1", "Digit2", "Numpad2"), seed=1):
     """Fait passer une session complète ; retourne un dict de résultats."""
     page = context.new_page()
+
+    def block_real_upload(route):
+        BLOCKED.append(route.request.url)
+        route.abort()
+    page.route(re.compile(r"^https?://script\.google(usercontent)?\.com/"), block_real_upload)
     errors, logs = [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: logs.append(f"[{m.type}] {m.text}"))
@@ -115,14 +143,17 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     from playwright.sync_api import sync_playwright
 
-    httpd = serve(ROOT)
+    mock = MockUpload()
+    tmp, proj = project_copy(mock.url)
+    httpd = serve(proj)
     url = f"http://127.0.0.1:{httpd.server_address[1]}/index.html?debug=1" + ("" if args.full else "&short=1")
     with sync_playwright() as p:
         browser = launch(p, args.headed)
         ctx = browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True)
         r = run_session(ctx, url, args.out, deadline_s=900 if args.full else 300)
         browser.close()
-    httpd.shutdown()
+    httpd.shutdown(); mock.shutdown()
+    shutil.rmtree(tmp, ignore_errors=True)
     with open(os.path.join(args.out, "console.log"), "w") as f:
         f.write("\n".join(r["logs"] + r["errors"]))
     path = os.path.join(args.out, "session.csv")
@@ -146,7 +177,8 @@ def main():
     print("Envoi :", r["upload"], "; bouton de secours visible :", r["dl_visible"])
     print("Écran final :", r["end_text"].replace("\n", " | "))
     print("Erreurs JS :", r["errors"] or "aucune", "; erreurs console :", r["console_errors"] or "aucune")
-    ok = r["phase"] == "done" and not r["errors"] and not r["console_errors"]
+    print("Requêtes vers le vrai Apps Script :", len(BLOCKED), "(envoi simulé vers un faux serveur local :", len(mock.requests), "requête(s))")
+    ok = r["phase"] == "done" and not r["errors"] and not r["console_errors"] and not BLOCKED
     print("RÉSULTAT :", "OK" if ok else "ÉCHEC")
     sys.exit(0 if ok else 1)
 

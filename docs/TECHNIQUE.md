@@ -4,7 +4,7 @@
 
 L'exemple Python du cours (`PCBS-LexicalDecision`) utilise **expyriment**, qui tourne sur l'ordinateur de l'expérimentateur. Ici, il faut faire passer l'expérience **à distance, dans le navigateur des participants**, tout en programmant **en Python**. Nous avons choisi **[Pyodide](https://pyodide.org)**, l'interpréteur CPython officiel compilé en WebAssembly, chargé depuis un CDN (version figée : 0.29.5).
 
-- **Toute la logique de l'expérience est en Python** (`experiment/flash_sound.py`). Le seul code JavaScript est `experiment/boot.js` (30 lignes) : il charge Pyodide et lance `flash_sound.main()`.
+- **Toute la logique de l'expérience est en Python** (dossier `experiment/`, 3 modules). Le seul code JavaScript est `experiment/boot.js` (30 lignes) : il charge Pyodide, copie les fichiers `.py` dans son système de fichiers virtuel (avec un paramètre `?v=` pour éviter le cache) et lance `flash_sound.main()`.
 - Le Python pilote **directement les API du navigateur** qui donnent le meilleur timing audio-visuel possible sur le web :
   - `requestAnimationFrame` et `<canvas>` : chaque flash est dessiné de façon synchrone avec le rafraîchissement de l'écran, et sa durée se compte en images ;
   - **Web Audio API** : les bips sont programmés **à l'avance, à l'échantillon près**, sur l'horloge audio (`AudioBufferSourceNode.start(t)`). Les sons sont générés en mémoire, ce qui évite tout chargement de fichier. Une fois programmé, le son ne dépend plus de la vitesse de Python.
@@ -64,8 +64,8 @@ Tant que `APPS_SCRIPT_URL` est vide dans `config.py`, rien n'est envoyé : l'éc
 ```powershell
 pip install playwright numpy
 python -m playwright install chromium   # ou utiliser Chrome déjà installé
-python tests/test_headless.py            # expérience complète en version courte dans Chrome sans fenêtre
-python tests/test_headless.py --full     # les 64 essais
+python tests/test_headless.py            # expérience complète en version courte dans Chrome sans fenêtre (envoi vers un faux serveur local, jamais vers le vrai Drive)
+python tests/test_headless.py --full     # les 58 essais
 python tests/test_upload.py              # envoi vers un faux serveur local : corps, tentatives, repli, bouton, renvoi
 node tests/test_apps_script.js           # script Google simulé : validation, refus, anti-doublon, en-tête = config.py
 ```
@@ -78,7 +78,9 @@ flash-son-illusion/
 ├── timing-check.html           # mode vérification du timing (photodiode/micro)
 ├── .nojekyll
 ├── experiment/
-│   ├── flash_sound.py          # ★ l'expérience, en Python (exécutée par Pyodide)
+│   ├── flash_sound.py          # ★ déroulement : écrans, blocs d'essais, CSV et envoi, point d'entrée main()
+│   ├── stimulus.py             # un essai (flashs + bips) image par image, avec le timing
+│   ├── browser.py              # interface navigateur : canvas, requestAnimationFrame, clavier, audio
 │   ├── config.py               # ★ tous les paramètres (stimuli, plan, URL de collecte)
 │   ├── trials.csv              # liste des essais (générée par scripts/create_trial_list.py)
 │   ├── boot.js                 # amorçage : charge Pyodide et lance flash_sound.main()

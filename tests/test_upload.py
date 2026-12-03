@@ -15,7 +15,6 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
@@ -23,7 +22,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "experiment"))
 import config as C  # noqa: E402
 from mock_upload_server import MockUpload  # noqa: E402
-from test_headless import serve, launch, run_session, check_csv  # noqa: E402
+from test_headless import BLOCKED, project_copy, serve, launch, run_session, check_csv  # noqa: E402
 
 failures = []
 
@@ -54,14 +53,7 @@ def main():
     from playwright.sync_api import sync_playwright
 
     mock = MockUpload()
-    tmp = tempfile.mkdtemp(prefix="flashson-upload-")
-    proj = os.path.join(tmp, "proj")
-    shutil.copytree(ROOT, proj, ignore=shutil.ignore_patterns(".git", "tests", "data", "analysis", "__pycache__"))
-    cfg = os.path.join(proj, "experiment", "config.py")
-    txt = open(cfg, encoding="utf-8").read()
-    txt = re.sub(r'(?m)^APPS_SCRIPT_URL = .*$', f'APPS_SCRIPT_URL = "{mock.url}"', txt)
-    txt = txt.replace('SHARED_TOKEN = ""', 'SHARED_TOKEN = "test-token"')
-    open(cfg, "w", encoding="utf-8").write(txt)
+    tmp, proj = project_copy(mock.url, "test-token")
     web = serve(proj)
     url = f"http://127.0.0.1:{web.server_address[1]}/index.html?short=1&debug=1"
 
@@ -136,6 +128,7 @@ def main():
         browser.close()
     web.shutdown(); mock.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)
+    expect(not BLOCKED, "aucune requête vers le vrai Apps Script")
     print("\nRÉSULTAT :", "OK" if not failures else f"ÉCHEC ({len(failures)})")
     sys.exit(1 if failures else 0)
 
