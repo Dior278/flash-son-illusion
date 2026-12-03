@@ -57,7 +57,7 @@ Ouvrir ensuite <http://localhost:8000> dans Chrome ou Edge. Arrêter le serveur 
 | `http://localhost:8000/?debug=1` | Affiche les mesures de timing de chaque essai (écran et console F12) |
 | `http://localhost:8000/timing-check.html` | Mode vérification du timing (carré + son toutes les 500 ms) |
 
-Tant que `APPS_SCRIPT_URL` est vide dans `config.py`, rien n'est envoyé : l'écran final propose seulement un petit bouton « Télécharger mes réponses ».
+Si `APPS_SCRIPT_URL` est vide dans `config.py`, rien n'est envoyé. Dans tous les cas, l'écran final propose le bouton « Télécharger mes données (CSV) ».
 
 ## Tests automatiques
 

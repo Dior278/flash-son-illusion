@@ -4,8 +4,10 @@ Modes (attribut `mode`, modifiable pendant le test) :
   ok      -> 200 + {"ok": true}            avec en-tête CORS
   flaky   -> 500 les 2 premières fois, puis ok
   nocors  -> 200 SANS en-tête CORS (le navigateur ne peut pas lire la réponse)
-  reject  -> 200 + {"ok": false, "error": "invalid:header"}
-  down    -> coupe la connexion sans répondre (erreur réseau)
+  reject   -> 200 + {"ok": false, "error": "invalid:header"}
+  down     -> coupe la connexion sans répondre (erreur réseau)
+  notfound -> 404 + page HTML (CORS ouvert, pour simuler un script retiré)
+  html     -> 200 + page HTML d'erreur (CORS ouvert)
 Toutes les requêtes reçues sont gardées dans `requests` (en-têtes + corps).
 """
 import http.server
@@ -44,6 +46,15 @@ class MockUpload:
                     self.send_response(500)
                     self.send_header("Access-Control-Allow-Origin", "*")
                     self.end_headers()
+                    return
+                if m in ("notfound", "html"):
+                    data = b"<html><h1>Error</h1></html>"
+                    self.send_response(404 if m == "notfound" else 200)
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
                     return
                 answer = {"ok": False, "error": "invalid:header"} if m == "reject" else {"ok": True, "status": "stored"}
                 data = json.dumps(answer).encode()

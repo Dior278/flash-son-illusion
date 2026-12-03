@@ -9,8 +9,10 @@ Mise en ligne pas à pas (Apps Script + GitHub Pages) : [DEPLOIEMENT.md](DEPLOIE
 Côté navigateur (`experiment/flash_sound.py`) :
 1. **Sauvegarde continue** : après chaque essai, la session est copiée dans le `localStorage` du navigateur.
 2. **Envoi** : requête `POST` en `text/plain` (pas de requête préalable CORS) contenant `{v, token, session_id, csv}` ; jusqu'à 4 tentatives (attentes de 0, 1, 2 puis 4 s, délai maximal de 15 s chacune).
-3. **Repli** : si la réponse est illisible à cause de CORS ou d'une erreur réseau, un dernier envoi en mode `no-cors` est fait (succès probable mais non confirmable, noté `unconfirmed`).
-4. **Échec** : seulement dans ce cas, un petit bouton discret « L'envoi n'a pas marché : télécharger mes réponses » apparaît. La session reste aussi dans le navigateur et sera **renvoyée discrètement à la visite suivante** (le serveur ignore les doublons).
+3. **Repli** : si la réponse est illisible à cause de CORS, un dernier essai en `no-cors` est tenté (statut `unconfirmed`). Une page d'erreur HTML ou un code 4xx (par ex. script retiré) arrête l'envoi tout de suite, sans boucle.
+4. **Téléchargement** : un bouton « Télécharger mes données (CSV) » est toujours proposé à la fin (même fichier que celui envoyé). Si l'envoi échoue, un message calme l'indique ; les résultats personnels restent affichés. La session reste dans le navigateur et sera **renvoyée discrètement à la visite suivante** (le serveur ignore les doublons), sans bloquer l'expérience.
+
+Pour arrêter la collecte (après avoir archivé le déploiement Apps Script, par exemple), mets `APPS_SCRIPT_URL = ""` dans `config.py` : plus aucune requête n'est envoyée.
 
 Côté serveur (`tools/google_apps_script.gs`) : **écriture seule** (aucune fonction de lecture), portée Drive minimale (`drive.file`), taille maximale de 200 Ko, en-tête et colonnes vérifiés, caractères autorisés, pas de cellule-formule, nom de fichier construit par le serveur (`flashson_<session>.csv`), anti-doublon sous verrou.
 

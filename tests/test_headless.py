@@ -151,6 +151,15 @@ def main():
         browser = launch(p, args.headed)
         ctx = browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True)
         r = run_session(ctx, url, args.out, deadline_s=900 if args.full else 300)
+        down_match = False
+        if r["dl_visible"] and r["csv"]:
+            with r["page"].expect_download() as dl:
+                r["page"].click("#dl")
+            dpath = os.path.join(args.out, dl.value.suggested_filename)
+            dl.value.save_as(dpath)
+            down_txt = open(dpath, encoding="utf-8").read()
+            check_csv(down_txt)
+            down_match = down_txt == r["csv"]
         browser.close()
     httpd.shutdown(); mock.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)
@@ -174,11 +183,13 @@ def main():
                 "n_dropped_frames", "audio_lead_ms", "av_offset_est_ms", "audio_clock_drift_ms", "rt_ms"):
         print(f"  {col:24s} min/moy/max = {stat(col)}")
     print("  audio_mapping :", sorted({x['audio_mapping'] for x in rows}))
-    print("Envoi :", r["upload"], "; bouton de secours visible :", r["dl_visible"])
+    print("Envoi :", r["upload"], "; bouton de téléchargement visible :", r["dl_visible"],
+          "; CSV téléchargé identique :", down_match)
     print("Écran final :", r["end_text"].replace("\n", " | "))
     print("Erreurs JS :", r["errors"] or "aucune", "; erreurs console :", r["console_errors"] or "aucune")
     print("Requêtes vers le vrai Apps Script :", len(BLOCKED), "(envoi simulé vers un faux serveur local :", len(mock.requests), "requête(s))")
-    ok = r["phase"] == "done" and not r["errors"] and not r["console_errors"] and not BLOCKED
+    ok = (r["phase"] == "done" and not r["errors"] and not r["console_errors"] and not BLOCKED
+          and r["dl_visible"] and down_match and "Télécharger mes données (CSV)" in r["end_text"])
     print("RÉSULTAT :", "OK" if ok else "ÉCHEC")
     sys.exit(0 if ok else 1)
 

@@ -85,7 +85,7 @@ Invoke-RestMethod -Method Post -Uri $url -ContentType "text/plain" -InFile tests
 
 Réponse attendue : `ok=True status=stored` (puis `status=duplicate` si tu relances : l'anti-doublon fonctionne). Si tu as défini un jeton, la réponse est `invalid:token` (le fichier d'exemple contient le jeton `test-token`) : c'est aussi le comportement attendu. Supprime le fichier de test du Drive.
 
-Si l'écran final affiche « L'envoi n'a pas marché : télécharger mes réponses » : vérifie l'URL (elle doit finir par `/exec`), que l'accès est bien **Tout le monde**, et que `setup` a été exécuté (sinon l'erreur `not_set_up` apparaît dans la console du navigateur, touche F12).
+Si l'écran final indique que l'envoi automatique n'a pas fonctionné : vérifie l'URL (elle doit finir par `/exec`), que l'accès est bien **Tout le monde**, et que `setup` a été exécuté (sinon l'erreur `not_set_up` apparaît dans la console du navigateur, touche F12). Le participant peut dans tous les cas télécharger ses données.
 
 ## Étape 4 – Publier sur GitHub (dépôt public) et activer GitHub Pages
 
@@ -128,6 +128,6 @@ Télécharge les CSV du dossier Drive `flash-son-illusion-data` dans `data/raw/`
 - **Données réelles hors de GitHub** : `data/raw/` est ignoré par git.
 
 **Limites (à connaître)**
-- Comme l'URL est publique, quelqu'un de mal intentionné pourrait envoyer de **faux fichiers bien formés**. Ils ne peuvent rien écraser et restent faciles à repérer (dates, timing, réponses). En cas d'abus : Déployer → Gérer les déploiements → **Archiver** (l'URL cesse de fonctionner), puis nouveau déploiement et nouvelle URL dans `config.py`.
+- Comme l'URL est publique, quelqu'un de mal intentionné pourrait envoyer de **faux fichiers bien formés**. Ils ne peuvent rien écraser et restent faciles à repérer (dates, timing, réponses). En cas d'abus : Déployer → Gérer les déploiements → **Archiver** (l'URL cesse de fonctionner), puis nouveau déploiement et nouvelle URL dans `config.py`. Pour arrêter complètement la collecte, archive le déploiement et mets `APPS_SCRIPT_URL = ""` : l'expérience continue de fonctionner, sans envoi, avec le bouton de téléchargement.
 - Le jeton optionnel est visible dans le dépôt : simple obfuscation.
 - À la fin de la collecte, archive le déploiement pour fermer la porte.

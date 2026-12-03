@@ -5,8 +5,8 @@ Pour chaque mode du faux serveur, une session courte (?short=1) est jouée dans 
 avec une copie temporaire du projet dont APPS_SCRIPT_URL pointe vers le faux serveur. On vérifie :
   * le corps de la requête (JSON : v, token, session_id, csv ; en-tête CSV ; Content-Type text/plain),
   * l'absence de requête préalable CORS (OPTIONS),
-  * les nouvelles tentatives, le repli no-cors, le bouton de secours en cas d'échec,
-  * le renvoi discret d'une session restée en attente lors de la visite suivante.
+  * les nouvelles tentatives, le repli no-cors, le bouton « Télécharger mes données (CSV) » (toujours visible),
+  * le serveur retiré (404 / page HTML), l'URL vide, et le renvoi discret à la visite suivante.
 Usage : python tests/test_upload.py [--out DOSSIER]
 """
 import argparse
@@ -31,6 +31,15 @@ def expect(cond, msg):
     print(("  ✔ " if cond else "  ✘ ") + msg)
     if not cond:
         failures.append(msg)
+
+
+def save_download(page, folder):
+    with page.expect_download() as dl:
+        page.click("#dl")
+    path = os.path.join(folder, dl.value.suggested_filename)
+    dl.value.save_as(path)
+    text = open(path, encoding="utf-8").read()
+    return text, dl.value.suggested_filename
 
 
 def check_body(req, label):
@@ -61,54 +70,84 @@ def main():
         browser = launch(p)
         ctx = browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True)
 
+        def reqs_for(reqs, csv_text):
+            sid = check_csv(csv_text)[0]["session_id"]
+            out = []
+            for q in reqs:
+                try:
+                    if json.loads(q["body"]).get("session_id") == sid:
+                        out.append(q)
+                except Exception:
+                    pass
+            return out
+
         def session(mode, label):
             mock.mode = mode
             n0 = len(mock.requests)
             r = run_session(ctx, url)
             reqs = mock.requests[n0:]
-            print(f"\n[{label}] mode={mode} statut={r['upload']} requêtes={len(reqs)} bouton={r['dl_visible']} "
+            mine = reqs_for(reqs, r["csv"]) if r["csv"] else reqs
+            print(f"\n[{label}] mode={mode} statut={r['upload']} requêtes={len(reqs)} "
+                  f"(cette session : {len(mine)}) bouton={r['dl_visible']} "
                   f"texte final : {r['end_text'].splitlines()[-1] if r['end_text'] else ''}")
             expect(not r["errors"], f"{label} : pas d'erreur JS")
             expect(all(q["method"] == "POST" for q in reqs), f"{label} : aucune requête OPTIONS (pas de preflight)")
-            return r, reqs
+            return r, reqs, mine
 
-        r, reqs = session("ok", "succès")
+        def expect_download(r, label, folder=args.out):
+            expect(r["dl_visible"], f"{label} : bouton de téléchargement visible")
+            expect("Télécharger mes données (CSV)" in r["end_text"], f"{label} : libellé du bouton")
+            text, name = save_download(r["page"], folder)
+            expect(text == r["csv"], f"{label} : CSV téléchargé = CSV de la session")
+            expect(name.endswith(".csv") and name.startswith("flashson_"), f"{label} : nom de fichier {name}")
+            return text
+
+        r, reqs, mine = session("ok", "succès")
         expect(r["upload"] == "confirmed" and len(reqs) == 1, "succès : 1 requête, envoi confirmé")
         body = check_body(reqs[0], "succès")
         expect(body["token"] == "test-token", "succès : jeton transmis")
         expect(body["csv"] == r["csv"], "succès : CSV envoyé = CSV de la session")
-        expect(not r["dl_visible"] and "Réponses envoyées" in r["end_text"], "succès : pas de bouton, message discret")
+        expect("Réponses envoyées" in r["end_text"], "succès : message d'envoi")
+        expect_download(r, "succès")
         r["page"].close()
 
         mock.flaky_count = 0
-        r, reqs = session("flaky", "serveur instable")
+        r, reqs, mine = session("flaky", "serveur instable")
         expect(r["upload"] == "confirmed" and len(reqs) == 3, "instable : 2 échecs HTTP 500 puis succès (3 requêtes)")
         expect(len({q["body"] for q in reqs}) == 1, "instable : corps identique à chaque tentative")
         r["page"].close()
 
-        r, reqs = session("nocors", "réponse sans CORS")
+        r, reqs, mine = session("nocors", "réponse sans CORS")
         expect(r["upload"] == "unconfirmed" and len(reqs) == len(C.UPLOAD_RETRY_DELAYS_S) + 1,
                f"sans CORS : {len(C.UPLOAD_RETRY_DELAYS_S)} essais + 1 repli no-cors, statut « non confirmé »")
-        expect(not r["dl_visible"], "sans CORS : pas de bouton (données reçues par le serveur)")
+        expect("n'a pas fonctionné" in r["end_text"], "sans CORS : message calme, envoi non confirmé")
+        expect_download(r, "sans CORS")
         r["page"].close()
 
-        r, reqs = session("reject", "refus du serveur")
+        r, reqs, mine = session("reject", "refus du serveur")
         expect(r["upload"] == "rejected" and len(reqs) == 1, "refus : pas de nouvelle tentative")
-        expect(r["dl_visible"], "refus : bouton de secours affiché")
+        expect("n'a pas fonctionné" in r["end_text"], "refus : message calme")
+        expect_download(r, "refus")
         r["page"].close()
 
-        r, reqs = session("down", "serveur injoignable")
+        r, reqs, mine = session("down", "serveur injoignable")
         expect(r["upload"] == "failed" and len(reqs) == len(C.UPLOAD_RETRY_DELAYS_S) + 1, "injoignable : toutes les tentatives échouent")
-        expect(r["dl_visible"], "injoignable : bouton de secours affiché")
-        page = r["page"]
-        with page.expect_download() as dl:
-            page.click("#dl")
-        path = os.path.join(args.out, dl.value.suggested_filename)
-        dl.value.save_as(path)
-        down_csv = open(path, encoding="utf-8").read()
+        expect("n'a pas fonctionné" in r["end_text"] and "Merci" in r["end_text"], "injoignable : message calme, résultats affichés")
+        down_csv = expect_download(r, "injoignable")
         down_sid = check_csv(down_csv)[0]["session_id"]
-        expect(down_csv == r["csv"], f"injoignable : le bouton télécharge le CSV ({dl.value.suggested_filename})")
-        page.close()
+        r["page"].close()
+
+        r, reqs, mine = session("notfound", "serveur 404")
+        expect(r["upload"] == "failed" and len(mine) == 1, "404 : une seule requête pour cette session, pas de boucle")
+        expect("n'a pas fonctionné" in r["end_text"] and "Merci" in r["end_text"], "404 : message calme, résultats affichés")
+        expect_download(r, "404")
+        r["page"].close()
+
+        r, reqs, mine = session("html", "page HTML d'erreur")
+        expect(r["upload"] == "failed" and len(mine) == 1, "HTML : une seule requête pour cette session, pas de boucle")
+        expect("n'a pas fonctionné" in r["end_text"] and "Merci" in r["end_text"], "HTML : message calme, résultats affichés")
+        expect_download(r, "HTML")
+        r["page"].close()
 
         # visite suivante : la session restée en attente doit être renvoyée discrètement
         mock.mode = "ok"
@@ -125,6 +164,24 @@ def main():
         # garder un corps réel pour le test du script Apps Script
         ok_body = [q for q in mock.requests if q["mode"] == "ok"][0]["body"]
         open(os.path.join(args.out, "sample_payload.json"), "w", encoding="utf-8").write(ok_body)
+
+        # URL vide : aucun envoi, bouton de téléchargement seulement
+        tmp2, proj2 = project_copy("")
+        web2 = serve(proj2)
+        url2 = f"http://127.0.0.1:{web2.server_address[1]}/index.html?short=1&debug=1"
+        n0 = len(mock.requests)
+        r = run_session(ctx, url2)
+        expect(r["upload"] == "not_configured", "URL vide : statut not_configured")
+        expect(len(mock.requests) == n0, "URL vide : aucune requête vers le faux serveur")
+        expect("souhaite" in r["end_text"] and "n'a pas fonctionné" not in r["end_text"],
+               "URL vide : message calme, sans échec d'envoi")
+        expect("Merci" in r["end_text"], "URL vide : résultats affichés")
+        expect_download(r, "URL vide")
+        expect(not r["errors"] and not r["console_errors"], "URL vide : pas d'erreur JS")
+        r["page"].close()
+        web2.shutdown()
+        shutil.rmtree(tmp2, ignore_errors=True)
+
         browser.close()
     web.shutdown(); mock.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)

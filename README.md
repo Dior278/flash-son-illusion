@@ -13,7 +13,7 @@ Un flash bref accompagné de **deux bips** est souvent vu comme **deux flashs** 
 - la **fission** (1 flash + 2 bips → « 2 ») et la **fusion** (2 flashs + 1 bip → « 1 »), et laquelle est la plus forte ;
 - l'effet de l'**écart entre les bips** (57 vs 200 ms) : le cerveau n'associe son et image que s'ils sont proches dans le temps.
 
-58 essais (2 × 3 conditions flashs × bips, essais « écart » et essais de contrôle). L'expérience est écrite en **Python**, exécuté dans le navigateur grâce à Pyodide ; les réponses, anonymes, sont envoyées automatiquement.
+58 essais (2 × 3 conditions flashs × bips, essais « écart » et essais de contrôle). L'expérience est écrite en **Python**, exécuté dans le navigateur grâce à Pyodide ; les réponses, anonymes, sont envoyées automatiquement, et le participant peut aussi les télécharger (CSV).
 
 ## Installer et lancer l'expérience sur son ordinateur
 
@@ -26,6 +26,8 @@ python -m http.server 8000
 ```
 
 Puis ouvrir <http://localhost:8000>. Options : `?short=1` (version courte, 8 essais), `?debug=1` (mesures de timing).
+
+Pour faire tourner l'expérience sans Google Drive, mets `APPS_SCRIPT_URL = ""` dans `experiment/config.py` : rien n'est envoyé, et chaque participant peut télécharger ses données (CSV) à la fin.
 
 Pour refaire l'analyse (les données anonymisées sont dans le dépôt, [`data/processed/trials_anon.csv`](data/processed/trials_anon.csv)) :
 

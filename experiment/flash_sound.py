@@ -370,13 +370,16 @@ class Experiment:
                 log("upload network/CORS error", e)
                 network_error = True
                 continue
+            status = int(resp.status)
             if not resp.ok:
-                log("upload HTTP", resp.status)
+                log("upload HTTP", status)
+                if 400 <= status < 500 and status not in (408, 429):
+                    return "failed"
                 continue
             try:
                 answer = (await resp.json()).to_py()
             except Exception:
-                return "unconfirmed"
+                return "failed"
             if answer.get("ok"):
                 return "confirmed"
             log("upload rejected", answer)
@@ -403,6 +406,8 @@ class Experiment:
             js.console.warn("retry_pending: " + repr(e))
 
     async def _retry_pending(self):
+        if not C.APPS_SCRIPT_URL:
+            return
         try:
             ls = window.localStorage
             keys = [str(ls.key(i)) for i in range(int(ls.length))]
@@ -464,31 +469,32 @@ class Experiment:
         else:
             lines = self.result_sentences()
         paras = "".join(f'<p class="lead">{esc(l)}</p>' for l in lines)
+        sending = "Envoi de tes réponses…" if C.APPS_SCRIPT_URL and self.rows else ""
         self.stage.show_html(f"""
         <div class="card">
           <h1>Merci !</h1>
           {paras}
-          <p class="tiny" id="upl">Envoi de tes réponses…</p>
-          <button id="dl" class="tiny-btn" style="display:none"></button>
+          <p class="tiny" id="upl">{sending}</p>
+          <p><button id="dl">Télécharger mes données (CSV)</button></p>
         </div>""")
+        dl = document.getElementById("dl")
         if not self.rows:
-            document.getElementById("upl").textContent = ""
+            dl.style.display = "none"
             set_phase("done")
             return
+        fname = f"flashson_{self.session_id}.csv"
+        dl.addEventListener("click", create_proxy(lambda ev: self.download(self.csv_text(), fname)))
         status = await self.upload_csv(self.session_id, text)
         document.body.dataset.upload = status
-        upl, dl = document.getElementById("upl"), document.getElementById("dl")
-        if status in ("confirmed", "unconfirmed"):
-            upl.textContent = "Réponses envoyées. Tu peux fermer la page."
+        upl = document.getElementById("upl")
+        if status == "confirmed":
+            upl.textContent = "Réponses envoyées. Tu peux aussi les télécharger."
             self.mark(self.storage_key, status)
+        elif status == "not_configured":
+            upl.textContent = "Tu peux télécharger tes données si tu le souhaites."
         else:
-            upl.textContent = ""
-            dl.textContent = ("Télécharger mes réponses" if status == "not_configured"
-                              else "L'envoi n'a pas marché : télécharger mes réponses")
-            dl.style.display = "inline-block"
-            fname = f"flashson_{self.session_id}.csv"
-            dl.addEventListener("click", create_proxy(lambda ev: self.download(self.csv_text(), fname)))
-            if status == "rejected":
+            upl.textContent = "L'envoi automatique n'a pas fonctionné. Tu peux télécharger tes données."
+            if status in ("unconfirmed", "rejected"):
                 self.mark(self.storage_key, status)
         set_phase("done")
 

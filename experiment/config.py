@@ -83,8 +83,9 @@ REFRESH_ESTIMATE_FRAMES = 120
 # Google Apps Script déployée par l'expérimentateur (tools/google_apps_script.gs,
 # guide : docs/DEPLOIEMENT.md). Elle ne fait qu'AJOUTER un fichier CSV dans un dossier
 # Google Drive dédié ; elle ne permet pas de lire ou lister les données.
-# Tant que l'URL n'est pas renseignée, rien n'est envoyé et un petit bouton
-# de téléchargement apparaît à la fin (pratique pour tester en local).
+# À la fin, un bouton permet toujours de télécharger le CSV. Pour désactiver
+# l'envoi (test local, ou après avoir retiré le déploiement Apps Script),
+# laisse cette constante vide : APPS_SCRIPT_URL = "".
 APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzIqniiY6nsk2GHrFk-aI83w0wplFrhWN3yvnbYtzoD-RtkIEaXiRtWzkjFdalZHL2auw/exec"
 
 # Jeton partagé optionnel (doit être identique dans le script Apps Script).
