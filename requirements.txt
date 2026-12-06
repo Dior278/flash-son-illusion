@@ -3,9 +3,6 @@ numpy
 pandas
 scipy
 matplotlib
-seaborn
-statsmodels
-pingouin
 jupyter
-# optionnel : test automatique de l'expérience dans Chrome sans fenêtre
+# optionnel : test automatique de l'expérience dans Chrome sans fenêtre (dossier tests/)
 # playwright

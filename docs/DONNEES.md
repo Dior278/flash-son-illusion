@@ -35,17 +35,17 @@ pip install -r requirements.txt
 jupyter notebook analysis/analysis.ipynb
 ```
 
-Puis *Kernel → Restart & Run All*. Les figures sont enregistrées dans `analysis/figures/`.
+Puis *Kernel → Restart & Run All*. Deux figures utilisées dans le README sont enregistrées dans `analysis/figures/`.
 
-Contenu du notebook (9 figures, chacune suivie d'une phrase « À retenir ») :
-1. données, **critères d'exclusion** fixés à l'avance et participants (figure 1) :
+Contenu du notebook (court, une question par partie) :
+1. données et **critères d'exclusion** fixés à l'avance :
    - essais : images perdues, flash en retard de plus d'une demi-image, son programmé trop tard, onglet masqué, temps de réponse < 100 ms ou > 10 s ;
-   - sessions : Bluetooth, test d'écoute < 2/3 à la dernière tentative, contrôles ratés (< 75 % de « 2 » sur les 2 flashs bien séparés, ou < 70 % de « 1 » pour 1 flash sans son), écran < 50 Hz, > 20 % d'essais exclus pour le timing, < 80 % des essais faits ;
-2. nombre moyen de flashs perçus par condition, façon Shams et al. (figure 2) ;
-3. **H1, H2, H3, H5** : t appariés (unilatéraux), Wilcoxon, d de Cohen, IC 95 % bootstrap (figure 3) ; **H4** : ANOVA à mesures répétées 2 × 3 (Greenhouse-Geisser) ;
-4. détection du signal, d′ et critère c (figure 4) ;
-5. analyses exploratoires : le son aide à voir 2 vrais flashs et gagne les conflits (figure 5), différences individuelles (figure 6), temps de réponse (figure 7), évolution au cours de la session (figure 8), type de son et âge (figure 9) ;
-6. robustesse sans exclusion de session ; 7. timing ; 8. conclusion ; 9. limites.
+   - sessions : Bluetooth, test d'écoute < 2/3 à la dernière tentative, contrôles ratés (< 75 % de « 2 » sur les 2 flashs bien séparés, ou > 30 % de « 2 » pour 1 flash sans son), écran < 50 Hz, > 20 % d'essais exclus pour le timing, < 80 % des essais faits ;
+2. fission : 1 flash seul contre 1 flash + 2 bips ;
+3. fusion : 2 flashs seuls contre 2 flashs + 1 bip ;
+4. écart entre les bips : 57 ms contre 200 ms ;
+5. analyse demandée : temps de réponse moyen et pourcentage de « 2 » dans les 4 conditions (1F0B, 1F2B, 2F0B, 2F2B) pour chaque participant, puis tests de Student appariés ;
+6. conclusion.
 
 > **Données publiées.** Les CSV bruts (`data/raw/`) restent privés. `python scripts/anonymize_data.py` en tire `data/processed/trials_anon.csv` (sans code de session, date, heure, navigateur détaillé ni taille d'écran ; participants renommés `P01`…), publié dans le dépôt et lu par le notebook. Le script `scripts/simulate_participants.py` peut encore générer de faux participants dans `data/simulated/` pour tester le code, mais le rapport utilise uniquement les vraies données.
 
