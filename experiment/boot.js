@@ -1,6 +1,4 @@
-// Amorçage minimal : charge Pyodide, copie les fichiers de l'expérience dans son
-// système de fichiers virtuel, puis lance flash_sound.main().
-// Toute la logique de l'expérience est en Python (dossier experiment/).
+// Charge Pyodide, installe les fichiers de l'expérience, puis lance flash_sound.main().
 "use strict";
 (async function boot() {
   const status = (msg) => {
@@ -15,7 +13,7 @@
     }
     const pyodide = await loadPyodide();
     status("Chargement de l'expérience…");
-    const version = Date.now();  // évite les vieux fichiers en cache
+    const version = Date.now();  // évite de réutiliser une version mise en cache
     for (const f of ["config.py", "browser.py", "stimulus.py", "flash_sound.py", "trials.csv"]) {
       const resp = await fetch(`experiment/${f}?v=${version}`);
       if (!resp.ok) throw new Error(`Fichier introuvable : experiment/${f} (${resp.status})`);

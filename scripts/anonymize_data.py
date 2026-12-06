@@ -1,18 +1,10 @@
-"""Prépare le jeu de données ANONYME publié dans le dépôt.
+"""Produit le fichier anonymisé data/processed/trials_anon.csv à partir des CSV bruts de data/raw/.
 
-Lit les CSV bruts de data/raw/ (un fichier par session, jamais publiés), puis écrit
-data/processed/trials_anon.csv, qui est le fichier lu par le notebook d'analyse.
+Les identifiants de session, dates, user-agent détaillé, taille d'écran et graines
+aléatoires sont retirés ; les participants sont recodés P01, P02, … dans un ordre
+indépendant de l'ordre de passation.
 
-Ce que fait le script :
-- ignore les fichiers de test (session_id finissant par « test » ou version « SIMULATED ») ;
-- supprime les doublons (même session, même essai) ;
-- remplace le code de session par un numéro P01, P02… (ordre fixé par une empreinte
-  du code de session : il ne suit donc pas l'ordre de passage) ;
-- retire les colonnes qui pourraient aider à reconnaître quelqu'un : codes de session,
-  date et heure, navigateur complet (user agent), taille d'écran, graine aléatoire.
-  Seule la famille du navigateur (Chrome, Firefox, Safari, Edge) est gardée.
-
-Usage (depuis la racine du dépôt) :  python scripts/anonymize_data.py
+Usage : python scripts/anonymize_data.py
 """
 import glob
 import hashlib
@@ -29,6 +21,7 @@ DROP = ["participant_id", "session_id", "timestamp_iso", "user_agent", "screen_w
 
 
 def browser_family(ua):
+    """Réduit le user-agent à la famille de navigateur."""
     ua = str(ua)
     if "Edg/" in ua:
         return "Edge"
@@ -42,6 +35,7 @@ def browser_family(ua):
 
 
 def main():
+    """Lit les CSV bruts, anonymise les sessions et écrit le fichier publié."""
     files = sorted(glob.glob(os.path.join(RAW_DIR, "flashson_*.csv")))
     if not files:
         raise SystemExit(f"Aucun fichier flashson_*.csv dans {RAW_DIR}")

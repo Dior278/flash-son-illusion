@@ -1,12 +1,11 @@
 #! /usr/bin/env python
-"""Test automatique de bout en bout de l'expérience dans un vrai navigateur (Chrome headless).
+"""Test de bout en bout de l'expérience dans Chrome (mode headless).
 
-Lance un petit serveur web local, ouvre l'expérience (?debug=1, et ?short=1 sauf --full),
-répond aux écrans et aux essais au clavier, récupère le CSV produit et vérifie son contenu.
-NE TESTE PAS la synchronisation réelle son/image (impossible sans photodiode ni micro).
+Lance un serveur local, parcourt une session au clavier, puis vérifie le CSV produit.
+Ce test ne mesure pas la synchronisation réelle son-image.
 
-Usage :  python tests/test_headless.py [--full] [--out DOSSIER]
-Prérequis : pip install playwright  (et Chrome installé, ou `playwright install chromium`)
+Usage : python tests/test_headless.py [--full] [--out DOSSIER]
+Prérequis : pip install playwright, et Chrome ou `playwright install chromium`.
 """
 import argparse
 import csv
@@ -30,12 +29,12 @@ sys.path.insert(0, os.path.join(ROOT, "experiment"))
 import config as C  # noqa: E402
 from mock_upload_server import MockUpload  # noqa: E402
 
-# Requêtes vers le vrai Google Apps Script interceptées (doit rester vide : les tests n'envoient jamais rien de réel)
+# Les requêtes vers le vrai Apps Script sont interceptées : cette liste doit rester vide.
 BLOCKED = []
 
 
 def project_copy(upload_url, token=""):
-    """Copie temporaire du projet dont APPS_SCRIPT_URL pointe vers `upload_url` (jamais l'URL réelle)."""
+    """Copie temporaire du projet dont APPS_SCRIPT_URL pointe vers upload_url, jamais vers l'URL réelle."""
     tmp = tempfile.mkdtemp(prefix="flashson-test-")
     proj = os.path.join(tmp, "proj")
     shutil.copytree(ROOT, proj, ignore=shutil.ignore_patterns(".git", "tests", "data", "analysis", "__pycache__"))
@@ -49,6 +48,7 @@ def project_copy(upload_url, token=""):
 
 
 def serve(directory, port=0):
+    """Démarre un serveur HTTP local servant le répertoire indiqué."""
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -59,6 +59,7 @@ def serve(directory, port=0):
 
 
 def launch(p, headed=False):
+    """Ouvre Chrome (ou Chromium) pour le test."""
     args = ["--autoplay-policy=no-user-gesture-required"]
     try:
         return p.chromium.launch(channel="chrome", headless=not headed, args=args)
@@ -67,10 +68,11 @@ def launch(p, headed=False):
 
 
 def run_session(context, url, out=None, deadline_s=300, answers=("Digit1", "Digit2", "Numpad2"), seed=1):
-    """Fait passer une session complète ; retourne un dict de résultats."""
+    """Parcourt une session complète et retourne un dictionnaire de résultats."""
     page = context.new_page()
 
     def block_real_upload(route):
+        """Annule toute requête destinée au vrai service Apps Script."""
         BLOCKED.append(route.request.url)
         route.abort()
     page.route(re.compile(r"^https?://script\.google(usercontent)?\.com/"), block_real_upload)
@@ -127,6 +129,7 @@ def run_session(context, url, out=None, deadline_s=300, answers=("Digit1", "Digi
 
 
 def check_csv(text):
+    """Vérifie la structure du CSV de session et en retourne les lignes."""
     rows = list(csv.DictReader(io.StringIO(text)))
     assert rows, "CSV vide"
     assert list(rows[0].keys()) == C.CSV_COLUMNS, "colonnes inattendues"
@@ -135,6 +138,7 @@ def check_csv(text):
 
 
 def main():
+    """Lance une session de test et affiche le résultat des vérifications."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--full", action="store_true", help="tous les essais (sinon 1 par condition)")
     ap.add_argument("--out", default=os.path.join(ROOT, "tests", "output"))

@@ -1,7 +1,4 @@
-"""Interface avec le navigateur (via Pyodide) : écran, boucle d'images, clavier, audio.
-
-Aucune logique d'expérience ici : voir stimulus.py (un essai) et flash_sound.py (déroulement).
-"""
+"""Interface navigateur via Pyodide : canvas, boucle d'images, clavier et audio."""
 import asyncio
 import math
 
@@ -13,16 +10,17 @@ import config as C
 
 
 def is_null(x):
-    """Vrai pour None, JavaScript null (pyodide.ffi.jsnull, Pyodide >= 0.27) ou undefined."""
+    """Indique si la valeur est None, null ou undefined côté JavaScript (Pyodide >= 0.27)."""
     return x is None or type(x).__name__ == "JsNull"
 
 
 def js_obj(d):
-    """Convertit un dict Python en objet JavaScript."""
+    """Convertit un dictionnaire Python en objet JavaScript."""
     return to_js(d, dict_converter=js.Object.fromEntries)
 
 
 def url_params():
+    """Lit les paramètres d'URL short, debug et mode."""
     p = js.URLSearchParams.new(window.location.search)
     return {k: p.get(k) for k in ("short", "debug", "mode") if p.has(k)}
 
@@ -32,25 +30,29 @@ DEBUG = PARAMS.get("debug") == "1"
 
 
 def log(*args):
+    """Écrit un message dans la console en mode debug."""
     if DEBUG:
         js.console.log("[flash-son]", *[str(a) for a in args])
 
 
 def set_phase(name):
-    """Expose la phase en cours (utilisé par le test automatique headless)."""
+    """Enregistre la phase courante, lue par les tests automatiques."""
     document.body.dataset.phase = name
 
 
 def esc(s):
+    """Échappe les caractères HTML d'une chaîne."""
     return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             .replace('"', "&quot;"))
 
 
 def now_iso():
+    """Retourne l'heure courante au format ISO 8601."""
     return js.Date.new().toISOString()
 
 
 def fmt(x, nd=2):
+    """Formate un nombre pour le CSV, ou une chaîne vide si la valeur est absente."""
     if x is None:
         return ""
     if isinstance(x, float):
@@ -61,11 +63,15 @@ def fmt(x, nd=2):
 
 
 def loop():
+    """Retourne la boucle asyncio en cours."""
     return asyncio.get_event_loop()
 
 
 class Stage:
+    """Zone d'affichage : canvas plein écran et superposition HTML."""
+
     def __init__(self):
+        """Initialise le canvas et écoute le redimensionnement de la fenêtre."""
         self.canvas = document.getElementById("stage")
         self.ui = document.getElementById("ui")
         self.ctx = self.canvas.getContext("2d", js_obj({"alpha": False}))
@@ -75,6 +81,7 @@ class Stage:
         self.resize()
 
     def resize(self):
+        """Ajuste le canvas à la taille de la fenêtre et au rapport de pixels."""
         self.dpr = window.devicePixelRatio or 1
         self.W = window.innerWidth
         self.H = window.innerHeight
@@ -86,17 +93,20 @@ class Stage:
         self.clear()
 
     def show_html(self, html):
+        """Affiche un écran HTML par-dessus le canvas."""
         self.ui.innerHTML = html
         self.ui.style.display = "flex"
         self.ui.scrollTop = 0
         document.body.classList.remove("task")
 
     def hide_html(self):
+        """Masque la superposition HTML pour laisser place au stimulus."""
         self.ui.style.display = "none"
         self.ui.innerHTML = ""
         document.body.classList.add("task")
 
     def clear(self, fixation=True):
+        """Efface le canvas et, par défaut, redessine la croix de fixation."""
         c = self.ctx
         c.fillStyle = C.BACKGROUND_COLOR
         c.fillRect(0, 0, self.W, self.H)
@@ -109,6 +119,7 @@ class Stage:
             self.fixation()
 
     def fixation(self):
+        """Dessine la croix de fixation au centre de l'écran."""
         c = self.ctx
         s = C.FIXATION_SIZE_H * self.H / 2
         cx, cy = self.W / 2, self.H / 2
@@ -122,6 +133,7 @@ class Stage:
         c.stroke()
 
     def disk(self):
+        """Dessine le disque blanc utilisé comme flash."""
         c = self.ctx
         r = C.DISK_DIAMETER_H * self.H / 2
         c.fillStyle = C.DISK_COLOR
@@ -130,6 +142,7 @@ class Stage:
         c.fill()
 
     def text(self, lines, y_frac=0.5, size_frac=0.045, color="#e8e8e8"):
+        """Affiche des lignes de texte centrées sur le canvas."""
         c = self.ctx
         c.fillStyle = color
         c.textAlign = "center"
@@ -142,26 +155,30 @@ class Stage:
 
 
 class FrameLoop:
+    """Boucle d'images fondée sur requestAnimationFrame."""
+
     def __init__(self):
+        """Prépare le rappel JavaScript de la boucle d'images."""
         self.handler = None
         self.pending = False      # une seule chaîne de rappels rAF à la fois
         self._proxy = create_proxy(self._on_frame)
 
     def run(self, handler):
-        """handler(ts) -> True pour continuer, False pour s'arrêter."""
+        """Lance la boucle : handler(ts) vaut True pour continuer, False pour s'arrêter."""
         self.handler = handler
         if not self.pending:
             self.pending = True
             window.requestAnimationFrame(self._proxy)
 
     def _on_frame(self, ts):
+        """Exécute le gestionnaire pour une image, puis redemande la suivante si besoin."""
         self.pending = False
         h = self.handler
         if h is None:
             return
         try:
             keep = h(ts)
-        except Exception as e:  # on ne veut jamais bloquer la boucle silencieusement
+        except Exception as e:  # une exception ne doit pas interrompre la chaîne rAF
             js.console.error("Erreur dans la boucle d'images : " + repr(e))
             keep = False
         if keep:
@@ -172,12 +189,16 @@ class FrameLoop:
 
 
 class Keyboard:
+    """Capture des touches, une attente à la fois."""
+
     def __init__(self):
+        """Installe l'écouteur d'événements clavier."""
         self.waiter = None
         self._proxy = create_proxy(self._on_key)
         document.addEventListener("keydown", self._proxy)
 
     def _on_key(self, ev):
+        """Achemine une touche vers l'attente en cours, si elle est attendue."""
         if self.waiter is None:
             return
         fut, codes = self.waiter
@@ -190,14 +211,18 @@ class Keyboard:
                 fut.set_result((code, float(ev.timeStamp)))
 
     async def wait(self, codes):
+        """Attend l'une des touches indiquées et en retourne le code et l'horodatage."""
         fut = loop().create_future()
         self.waiter = (fut, set(codes))
-        document.body.dataset.waiting = ",".join(sorted(codes))  # utilisé par le test automatique
+        document.body.dataset.waiting = ",".join(sorted(codes))  # lu par les tests automatiques
         return await fut
 
 
 class Audio:
+    """Synthèse et programmation des bips via la Web Audio API."""
+
     def __init__(self):
+        """Crée le contexte audio et prépare les sons utilisés par l'expérience."""
         AC = getattr(window, "AudioContext", None) or getattr(window, "webkitAudioContext", None)
         if AC is None:
             raise RuntimeError("Ce navigateur ne gère pas la Web Audio API.")
@@ -212,6 +237,7 @@ class Audio:
         self.timing_tone = self.make_tone(440, 100, 5, 0.4)
 
     def make_tone(self, freq, dur_ms, ramp_ms, amp):
+        """Construit un tampon audio sinusoïdal, avec rampes d'entrée et de sortie."""
         sr = self.sample_rate
         n = max(1, int(round(sr * dur_ms / 1000)))
         nr = max(1, int(round(sr * ramp_ms / 1000)))
@@ -228,23 +254,24 @@ class Audio:
         return buf
 
     def resume(self):
-        """À appeler pendant un clic (geste utilisateur), sinon le son reste bloqué."""
+        """Débloque le contexte audio ; doit être appelé pendant un geste de l'utilisateur."""
         try:
             self.ctx.resume()
         except Exception:
             pass
 
     def latencies(self):
+        """Retourne les latences de sortie et de base du contexte, en millisecondes."""
         out_lat = getattr(self.ctx, "outputLatency", None)
         base_lat = getattr(self.ctx, "baseLatency", None)
         return (float(out_lat) * 1000 if out_lat is not None else float("nan"),
                 float(base_lat) * 1000 if base_lat is not None else float("nan"))
 
     def clock_offset(self):
-        """Relation entre l'horloge audio et l'horloge de la page (ms).
+        """Calcule le décalage (ms) entre l'horloge audio et l'horloge de la page.
 
-        Retourne (offset_ms, méthode) avec : t_audio_s = (t_perf_ms + offset_ms) / 1000,
-        où t_audio_s est l'instant à programmer pour que le son SORTE à t_perf_ms.
+        t_audio_s = (t_perf_ms + offset_ms) / 1000 est l'instant à programmer
+        pour que le son sorte à t_perf_ms.
         """
         try:
             ots = self.ctx.getOutputTimestamp()
@@ -258,6 +285,7 @@ class Audio:
         return float(self.ctx.currentTime) * 1000 - float(performance.now()) - lat, "currentTime-latency"
 
     def schedule(self, buf, t_audio_s):
+        """Programme la lecture d'un tampon à un instant de l'horloge audio."""
         src = self.ctx.createBufferSource()
         src.buffer = buf
         src.connect(self.out)

@@ -1,12 +1,7 @@
-"""Illusion flash-son (« double flash ») : déroulement de l'expérience, écrans, envoi des données.
+"""Déroulement de l'expérience flash-son : écrans, blocs d'essais, enregistrement et envoi des données.
 
 Référence : Shams, L., Kamitani, Y. & Shimojo, S. (2000). What you see is what
 you hear. Nature, 408, 788. https://doi.org/10.1038/35048669
-
-Ce code tourne DANS LE NAVIGATEUR grâce à Pyodide (CPython compilé en WebAssembly).
-Modules : browser.py (canvas, rAF, clavier, audio), stimulus.py (un essai),
-flash_sound.py (ce fichier : écrans, blocs d'essais, CSV et envoi vers Google Apps Script,
-voir docs/DEPLOIEMENT.md), config.py (réglages).
 """
 import asyncio
 import csv
@@ -31,19 +26,22 @@ SAFE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 
 
 def clean_cell(v):
-    """Valeur CSV « sûre » : uniquement lettres, chiffres et . _ : ; / ( ) + - espace.
-    Donc jamais de virgule, guillemet ni retour à la ligne (même règle que le serveur)."""
+    """Normalise une valeur CSV : lettres, chiffres et . _ : ; / ( ) + - espace uniquement."""
     if isinstance(v, float):
         v = fmt(v)
     return re.sub(r"[^A-Za-z0-9 ._:;/()+\-]", " ", str(v))
 
 
 def choice_buttons(prefix, pairs):
+    """Construit le HTML des boutons de choix."""
     return "".join(f'<button class="choice" id="{prefix}-{i}">{esc(lab)}</button>' for i, (_, lab) in enumerate(pairs))
 
 
 class Experiment:
+    """Session complète : consentement, essais, sauvegarde et envoi des réponses."""
+
     def __init__(self, trials_csv_text):
+        """Charge la liste d'essais et initialise l'état de la session."""
         self.stage = Stage()
         self.frames = FrameLoop()
         self.keys = Keyboard()
@@ -55,7 +53,7 @@ class Experiment:
         self.trial_global = 0
         self.aborted = 0
         self.session_id = self._make_session_id()
-        # code participant aléatoire : aucune donnée nominative n'est demandée
+        # identifiant aléatoire : aucune donnée nominative n'est demandée
         self.participant_id = "P" + "".join(random.choice(SAFE_ALPHABET.upper()) for _ in range(6))
         self.seed = int(js.Math.floor(js.Math.random() * 2 ** 31))
         self.rng = random.Random(self.seed)
@@ -69,15 +67,18 @@ class Experiment:
 
     @staticmethod
     def _make_session_id():
+        """Construit un identifiant de session horodaté, unique pour le fichier CSV."""
         d = js.Date.new()
         stamp = f"{d.getFullYear():04d}{d.getMonth() + 1:02d}{d.getDate():02d}-{d.getHours():02d}{d.getMinutes():02d}{d.getSeconds():02d}"
         return stamp + "-" + "".join(random.choice(SAFE_ALPHABET) for _ in range(4))
 
     def _on_visibility(self, *args):
+        """Compte les passages de l'onglet en arrière-plan."""
         if document.visibilityState != "visible":
             self.hidden_count += 1
 
     async def click(self, ids, before=None):
+        """Attend le clic sur l'un des boutons indiqués et en retourne l'identifiant."""
         fut = loop().create_future()
         proxies = []
         for bid in ids:
@@ -101,11 +102,13 @@ class Experiment:
         return res
 
     async def choose(self, title, pairs, prefix, extra=""):
+        """Affiche une question à choix et retourne la valeur sélectionnée."""
         self.stage.show_html(f'<div class="card"><h2>{title}</h2>{extra}<div class="choices">{choice_buttons(prefix, pairs)}</div></div>')
         bid = await self.click([f"{prefix}-{i}" for i in range(len(pairs))])
         return pairs[int(bid.rsplit("-", 1)[1])][0]
 
     async def screen_welcome(self):
+        """Affiche l'écran d'accueil et recueille le consentement."""
         set_phase("welcome")
         self.stage.show_html("""
         <div class="card">
@@ -129,6 +132,7 @@ class Experiment:
         await self.click(["go"], before=check)
 
     async def screen_info(self):
+        """Recueille la tranche d'âge et le type de matériel audio."""
         set_phase("age")
         self.info["age_bracket"] = await self.choose("Ton âge ?", C.AGE_BRACKETS, "age")
         set_phase("audio_device")
@@ -142,7 +146,7 @@ class Experiment:
         self.info["audio_device"] = dev
 
     async def unlock_audio(self, button_id):
-        """Attend le clic, crée l'audio et passe en plein écran (les deux DOIVENT se faire pendant le clic)."""
+        """Crée le contexte audio et demande le plein écran pendant le geste de l'utilisateur."""
         def unlock(_):
             self.audio = Audio()
             self.audio.resume()
@@ -156,10 +160,11 @@ class Experiment:
                 pass
             return True
         await self.click([button_id], before=unlock)
-        await asyncio.sleep(0.6)  # laisser le temps au plein écran de s'installer
+        await asyncio.sleep(0.6)  # laisser le plein écran se mettre en place avant le redimensionnement
         self.stage.resize()
 
     async def screen_setup(self):
+        """Affiche les consignes d'installation, puis débloque l'audio et le plein écran."""
         set_phase("setup")
         self.stage.show_html("""
         <div class="card">
@@ -174,6 +179,7 @@ class Experiment:
         await self.unlock_audio("go")
 
     async def screen_sound_check(self):
+        """Propose d'écouter des bips pour régler le volume avant les essais."""
         set_phase("soundcheck")
         self.stage.show_html("""
         <div class="card">
@@ -201,6 +207,7 @@ class Experiment:
         play_proxy.destroy()
 
     async def estimate_refresh(self):
+        """Estime la période de rafraîchissement de l'écran à partir d'une série d'images."""
         set_phase("refresh")
         self.stage.hide_html()
         self.stage.clear(fixation=False)
@@ -225,11 +232,13 @@ class Experiment:
         log("refresh", self.refresh_info)
 
     async def message(self, phase, html, after="pour continuer"):
+        """Affiche un écran d'instruction et attend l'appui sur la barre d'espace."""
         set_phase(phase)
         self.stage.show_html(f'<div class="card">{html}<p class="key"><span class="kbd">Espace</span> {after}</p></div>')
         await self.keys.wait(["Space"])
 
     def add_row(self, block, idx, t, response, rt, diag):
+        """Enregistre un essai dans le tableau de la session et en fait une copie locale."""
         self.trial_global += 1
         nf, nb = t["n_flashes"], t["n_beeps"]
         expected = nf if not block.startswith("audiocheck") else nb
@@ -263,6 +272,7 @@ class Experiment:
                                    f"{diag.get('audio_mapping')}")
 
     async def run_block(self, block, trials, feedback=False, progress=False, pause_every=None, question="flashs"):
+        """Enchaîne les essais d'un bloc et enregistre les réponses."""
         set_phase(block)
         self.stage.hide_html()
         n = len(trials)
@@ -308,6 +318,7 @@ class Experiment:
         return True
 
     async def confirm_quit(self):
+        """Propose d'interrompre l'expérience après un appui sur Échap."""
         set_phase("confirm_quit")
         self.stage.show_html("""<div class="card"><h2>Arrêter ?</h2>
             <p class="lead">Tes réponses déjà données seront gardées.</p>
@@ -315,12 +326,14 @@ class Experiment:
         return (await self.click(["quit", "cont"])) == "quit"
 
     def csv_text(self):
+        """Sérialise la session au format CSV."""
         lines = [",".join(C.CSV_COLUMNS)]
         for r in self.rows:
             lines.append(",".join(clean_cell(r.get(k, "")) for k in C.CSV_COLUMNS))
         return "\n".join(lines) + "\n"
 
     def backup(self):
+        """Enregistre une copie de la session dans le stockage local du navigateur."""
         try:
             window.localStorage.setItem(self.storage_key, self.csv_text())
         except Exception as e:
@@ -328,6 +341,7 @@ class Experiment:
 
     @staticmethod
     def download(text, filename):
+        """Déclenche le téléchargement d'un fichier CSV dans le navigateur."""
         blob = js.Blob.new(to_js([text]), js_obj({"type": "text/csv;charset=utf-8"}))
         url = js.URL.createObjectURL(blob)
         a = document.createElement("a")
@@ -339,10 +353,11 @@ class Experiment:
 
     @staticmethod
     async def _fetch(body, no_cors=False):
+        """Envoie le corps de la requête vers l'URL Apps Script, avec délai d'abandon."""
         ctrl = js.AbortController.new()
         timer = js.setTimeout(create_once_callable(lambda: ctrl.abort()), int(C.UPLOAD_TIMEOUT_S * 1000))
         opts = {"method": "POST", "body": body, "redirect": "follow", "signal": ctrl.signal,
-                # text/plain = « requête simple » : pas de requête préalable CORS (preflight)
+                # text/plain : requête simple, sans prévol CORS
                 "headers": js_obj({"Content-Type": "text/plain;charset=utf-8"})}
         if no_cors:
             opts["mode"] = "no-cors"
@@ -352,9 +367,7 @@ class Experiment:
             js.clearTimeout(timer)
 
     async def upload_csv(self, session_id, text):
-        """Envoie le CSV à l'application Apps Script. Retourne :
-        'confirmed' (le serveur a répondu ok), 'unconfirmed' (envoyé en mode no-cors, réponse illisible),
-        'rejected' (refusé par le serveur), 'failed' (réseau) ou 'not_configured'."""
+        """Envoie le CSV vers Apps Script et retourne confirmed, unconfirmed, rejected, failed ou not_configured."""
         if not C.APPS_SCRIPT_URL:
             return "not_configured"
         body = json.dumps({"v": 2, "token": C.SHARED_TOKEN, "session_id": session_id, "csv": text})
@@ -384,7 +397,7 @@ class Experiment:
                 return "confirmed"
             log("upload rejected", answer)
             return "rejected"
-        if network_error:   # peut-être un blocage CORS : dernier essai « à l'aveugle »
+        if network_error:   # dernier essai en mode no-cors si les réponses CORS sont illisibles
             try:
                 await self._fetch(body, no_cors=True)
                 return "unconfirmed"
@@ -393,19 +406,21 @@ class Experiment:
         return "failed"
 
     def mark(self, key, status):
+        """Mémorise le statut d'envoi d'une session dans le stockage local."""
         try:
             window.localStorage.setItem(key + ":status", status)
         except Exception:
             pass
 
     async def retry_pending(self):
-        """Renvoie discrètement les sessions restées dans ce navigateur (ex. connexion coupée)."""
+        """Relance l'envoi des sessions non transmises encore présentes dans le navigateur."""
         try:
             await self._retry_pending()
         except Exception as e:
             js.console.warn("retry_pending: " + repr(e))
 
     async def _retry_pending(self):
+        """Parcourt le stockage local et renvoie les sessions en attente."""
         if not C.APPS_SCRIPT_URL:
             return
         try:
@@ -427,10 +442,12 @@ class Experiment:
                 self.mark(k, status)
 
     def count(self, cond, resp):
+        """Compte, dans le bloc principal, les essais d'une condition ayant une réponse donnée."""
         sel = [r for r in self.rows if r["block"] == "main" and r["condition"] == cond]
         return sum(r["response"] == resp for r in sel), len(sel)
 
     def result_sentences(self):
+        """Rédige le court bilan présenté au participant à la fin de la session."""
         x, y = self.count("1F2B", 2)
         base, nb = self.count("1F0B", 2)
         fx, fy = self.count("2F1B", 1)
@@ -452,6 +469,7 @@ class Experiment:
         return out
 
     async def screen_end(self, error=None):
+        """Affiche le bilan, propose le téléchargement du CSV et tente l'envoi automatique."""
         set_phase("end")
         try:
             if not is_null(document.fullscreenElement):
@@ -463,7 +481,7 @@ class Experiment:
             r["audio_check_score"] = self.info.get("audio_check_score", "")
         self.backup()
         text = self.csv_text()
-        js.window.flashson_csv = text  # accessible au test automatique
+        js.window.flashson_csv = text  # exposé pour les tests automatiques
         if error:
             lines = ["Une erreur est survenue. Merci quand même !"]
         else:
@@ -499,8 +517,9 @@ class Experiment:
         set_phase("done")
 
     def shuffled_main(self):
+        """Mélange les essais principaux en limitant les répétitions consécutives d'une condition."""
         main = [t for t in self.trials if t["block"] == "main"]
-        for _ in range(2000):   # on remélange jusqu'à respecter la limite de répétitions d'une condition
+        for _ in range(2000):   # repioche l'ordre tant que la limite de répétitions n'est pas respectée
             self.rng.shuffle(main)
             run, worst = 1, 1
             for a, b in zip(main[:-1], main[1:]):
@@ -518,7 +537,8 @@ class Experiment:
         return main
 
     async def run(self):
-        if C.APPS_SCRIPT_URL:   # garder une référence : asyncio ne garde les tâches que faiblement
+        """Enchaîne les écrans et les blocs d'essais d'une session."""
+        if C.APPS_SCRIPT_URL:   # conserver une référence : asyncio ne retient les tâches que faiblement
             self._pending_task = asyncio.ensure_future(self.retry_pending())
         await self.screen_welcome()
         await self.screen_info()
@@ -568,8 +588,8 @@ class Experiment:
         await self.run_block("main", main, progress=True, pause_every=(len(main) + 1) // 2)
         await self.screen_end()
 
-    # mode de vérification du timing (cf. xpy_check_audio_visual_timing.py du cours)
     async def run_timing_check(self):
+        """Affiche un motif calibré son-image pour mesurer le décalage réel (photodiode et microphone)."""
         set_phase("timing_setup")
         self.stage.show_html("""<div class="card"><h2>Vérification du timing audio-visuel</h2>
           <p>Ce mode affiche un carré blanc en haut à gauche pendant ~100 ms et joue un son de 440 Hz de 100 ms,
@@ -622,6 +642,7 @@ class Experiment:
 
 
 async def main():
+    """Point d'entrée : lance l'expérience ou le mode de vérification du timing."""
     trials_text = open("trials.csv", encoding="utf-8").read()
     exp = Experiment(trials_text)
     js.window.flashson_exp_ready = True

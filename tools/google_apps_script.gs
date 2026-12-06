@@ -1,32 +1,20 @@
 /**
- * Récepteur de données « flash-son-illusion » — Google Apps Script (application Web).
+ * Récepteur des sessions de l'expérience flash-son (application web Google Apps Script).
  *
- * RÔLE UNIQUE : recevoir le CSV d'une session et l'AJOUTER comme fichier dans UN dossier
- * Google Drive dédié. Il n'existe aucune fonction pour lire, lister ou supprimer des données
- * (pas de doGet) : connaître l'URL ne permet donc pas de récupérer les réponses.
+ * Ce script n'ajoute qu'un fichier CSV dans un dossier Drive dédié ; il n'expose
+ * aucune lecture ni suppression (pas de doGet). Portée OAuth drive.file uniquement.
  *
- * Moindre privilège : le script n'a accès qu'aux fichiers QU'IL a créés (portée OAuth
- * « drive.file », voir appsscript.json) — pas au reste de votre Drive.
- *
- * Contrôles côté serveur :
- *   - taille maximale de la requête (MAX_BYTES) ;
- *   - identifiant de session au format strict, nom de fichier construit par le serveur ;
- *   - en-tête CSV identique à la liste attendue, nombre de colonnes par ligne, nombre de lignes,
- *     caractères autorisés, cellules ne pouvant pas être interprétées comme des formules ;
- *   - anti-doublon : verrou (LockService) + mémoire des sessions déjà reçues ;
- *   - jeton partagé optionnel (SHARED_TOKEN). ATTENTION : le dépôt GitHub étant public, ce jeton
- *     est visible par tous dans experiment/config.py ; c'est un simple filtre, pas une sécurité.
- *
- * Installation pas à pas : docs/DEPLOIEMENT.md
+ * Contrôles : taille maximale, format d'identifiant, en-tête et cellules du CSV,
+ * anti-doublon (verrou et mémoire des sessions), jeton partagé optionnel.
+ * Le dépôt étant public, SHARED_TOKEN n'est qu'un filtre, pas une authentification.
  */
 
-var MAX_BYTES = 200000;          // doit correspondre à UPLOAD_MAX_BYTES (config.py)
+var MAX_BYTES = 200000;          // même valeur que UPLOAD_MAX_BYTES dans config.py
 var MAX_ROWS = 200;
-var SHARED_TOKEN = "";           // optionnel ; même valeur que SHARED_TOKEN dans config.py
+var SHARED_TOKEN = "";           // optionnel ; même valeur que dans config.py
 var FOLDER_NAME = "flash-son-illusion-data";
 
-// En-tête attendu : doit être IDENTIQUE à CSV_COLUMNS dans experiment/config.py
-// (vérifié automatiquement par tests/test_apps_script.js).
+// En-tête attendu : identique à CSV_COLUMNS (experiment/config.py).
 var EXPECTED_COLUMNS = [
   "participant_id",
   "session_id",
@@ -77,7 +65,7 @@ var EXPECTED_COLUMNS = [
 var SESSION_RE = /^\d{8}-\d{6}-[a-z0-9]{4}$/;
 var CELL_RE = /^[A-Za-z0-9 ._:;\/()+\-]*$/;
 
-/** À exécuter UNE FOIS depuis l'éditeur : crée le dossier de collecte et affiche son lien. */
+/** Crée le dossier de collecte et en enregistre l'identifiant (à exécuter une fois depuis l'éditeur). */
 function setup() {
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty("FOLDER_ID");
@@ -90,10 +78,12 @@ function setup() {
   return id;
 }
 
+/** Forme la réponse JSON renvoyée au navigateur. */
 function reply_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
+/** Vérifie le jeton, l'identifiant, l'en-tête et les cellules du CSV. */
 function validate_(payload) {
   if (!payload || typeof payload !== "object") return "payload";
   if (SHARED_TOKEN && payload.token !== SHARED_TOKEN) return "token";
@@ -111,7 +101,7 @@ function validate_(payload) {
     for (var j = 0; j < cells.length; j++) {
       var c = cells[j];
       if (!CELL_RE.test(c)) return "chars@" + i;
-      // pas de formule (=, @) ; « + » ou « - » seulement devant un nombre
+      // refuse les cellules qui pourraient être interprétées comme des formules
       if (/^[=@]/.test(c) || (/^[+\-]/.test(c) && !/^[+\-]?\d+(\.\d+)?$/.test(c))) return "cell@" + i;
     }
     if (cells[sidCol] !== sid) return "session_mismatch";
@@ -119,6 +109,7 @@ function validate_(payload) {
   return null;
 }
 
+/** Reçoit une session, la valide, puis l'enregistre dans le dossier Drive. */
 function doPost(e) {
   try {
     var raw = (e && e.postData && e.postData.contents) || "";
@@ -129,7 +120,7 @@ function doPost(e) {
     if (problem) return reply_({ ok: false, error: "invalid:" + problem });
 
     var sid = payload.session_id;
-    var name = "flashson_" + sid + ".csv";        // nom construit par le serveur
+    var name = "flashson_" + sid + ".csv";        // nom imposé par le serveur, pas par le client
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(20000)) return reply_({ ok: false, error: "busy" });
     try {

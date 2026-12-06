@@ -1,12 +1,9 @@
 #! /usr/bin/env python
-"""Teste l'envoi automatique des données avec un faux serveur local (tests/mock_upload_server.py).
+"""Teste l'envoi automatique des données vers un serveur local (tests/mock_upload_server.py).
 
-Pour chaque mode du faux serveur, une session courte (?short=1) est jouée dans Chrome headless
-avec une copie temporaire du projet dont APPS_SCRIPT_URL pointe vers le faux serveur. On vérifie :
-  * le corps de la requête (JSON : v, token, session_id, csv ; en-tête CSV ; Content-Type text/plain),
-  * l'absence de requête préalable CORS (OPTIONS),
-  * les nouvelles tentatives, le repli no-cors, le bouton « Télécharger mes données (CSV) » (toujours visible),
-  * le serveur retiré (404 / page HTML), l'URL vide, et le renvoi discret à la visite suivante.
+Chaque scénario utilise une copie du projet dont APPS_SCRIPT_URL pointe vers ce serveur,
+jamais vers le vrai Apps Script.
+
 Usage : python tests/test_upload.py [--out DOSSIER]
 """
 import argparse
@@ -28,12 +25,14 @@ failures = []
 
 
 def expect(cond, msg):
+    """Enregistre le résultat d'une assertion et l'affiche."""
     print(("  ✔ " if cond else "  ✘ ") + msg)
     if not cond:
         failures.append(msg)
 
 
 def save_download(page, folder):
+    """Enregistre le CSV téléchargé depuis l'écran final."""
     with page.expect_download() as dl:
         page.click("#dl")
     path = os.path.join(folder, dl.value.suggested_filename)
@@ -43,6 +42,7 @@ def save_download(page, folder):
 
 
 def check_body(req, label):
+    """Vérifie le corps et l'en-tête d'une requête d'envoi."""
     body = json.loads(req["body"])
     expect(set(body) == {"v", "token", "session_id", "csv"}, f"{label} : champs JSON v/token/session_id/csv")
     expect(req["headers"].get("Content-Type", "").startswith("text/plain"), f"{label} : Content-Type text/plain")
@@ -55,6 +55,7 @@ def check_body(req, label):
 
 
 def main():
+    """Enchaîne les scénarios d'envoi et vérifie qu'aucune requête n'atteint le vrai service."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(ROOT, "tests", "output_upload"))
     args = ap.parse_args()
@@ -149,7 +150,7 @@ def main():
         expect_download(r, "HTML")
         r["page"].close()
 
-        # visite suivante : la session restée en attente doit être renvoyée discrètement
+        # visite suivante : la session en attente doit être renvoyée automatiquement
         mock.mode = "ok"
         n0 = len(mock.requests)
         page = ctx.new_page()
@@ -161,11 +162,11 @@ def main():
         status = page.evaluate(f"localStorage.getItem('{C.EXPERIMENT_NAME}:{down_sid}:status')")
         expect(status == "confirmed", "visite suivante : session marquée comme envoyée")
         page.close()
-        # garder un corps réel pour le test du script Apps Script
+        # conserve un corps réel pour le test du script Apps Script
         ok_body = [q for q in mock.requests if q["mode"] == "ok"][0]["body"]
         open(os.path.join(args.out, "sample_payload.json"), "w", encoding="utf-8").write(ok_body)
 
-        # URL vide : aucun envoi, bouton de téléchargement seulement
+        # URL vide : aucun envoi, seul le téléchargement reste proposé
         tmp2, proj2 = project_copy("")
         web2 = serve(proj2)
         url2 = f"http://127.0.0.1:{web2.server_address[1]}/index.html?short=1&debug=1"

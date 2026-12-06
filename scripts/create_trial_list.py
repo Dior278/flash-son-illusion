@@ -1,13 +1,11 @@
 #! /usr/bin/env python
-"""Crée la liste des essais de l'expérience (experiment/trials.csv).
+"""Construit la liste des essais (experiment/trials.csv) à partir des paramètres de config.py.
 
-Comme dans l'exemple du cours (PCBS-LexicalDecision/create-experimental-list.py),
-le plan expérimental est écrit dans un fichier CSV versionné avec git.
-L'expérience lit ce fichier, puis mélange l'ordre des essais pour chaque participant.
+L'expérience lit ce fichier et mélange l'ordre des essais pour chaque participant.
 
 Usage :
-    python scripts/create_trial_list.py            # écrit experiment/trials.csv
-    python scripts/create_trial_list.py -o -       # affiche sur la sortie standard
+    python scripts/create_trial_list.py
+    python scripts/create_trial_list.py -o -
 """
 
 import argparse
@@ -24,6 +22,7 @@ FIELDS = ["block", "part", "condition", "n_flashes", "n_beeps",
 
 
 def condition_label(nf, nb, beep_soa, catch=False):
+    """Construit le libellé d'une condition (par exemple 1F2B ou 1F2B_gap200)."""
     lab = f"{nf}F{nb}B"
     if catch:
         return lab + "_catch"
@@ -33,30 +32,31 @@ def condition_label(nf, nb, beep_soa, catch=False):
 
 
 def make_rows():
+    """Assemble les essais d'entraînement, de test d'écoute et de l'expérience principale."""
     rows = []
-    # Essais d'entraînement (avec feedback)
+    # Entraînement (avec retour)
     for nf, nb, soa, fsoa in C.PRACTICE_TRIALS:
         rows.append(dict(block="practice", part="practice",
                          condition=condition_label(nf, nb, soa), n_flashes=nf, n_beeps=nb,
                          beep_soa_ms=soa if nb == 2 else 0,
                          flash_soa_ms=fsoa if nf == 2 else 0, is_catch=0))
-    # Vérification auditive : combien de bips ? (aucun flash)
+    # Test d'écoute (aucun flash)
     for nb, soa in C.AUDIO_CHECK_TRIALS:
         rows.append(dict(block="audiocheck", part="audiocheck", condition=f"0F{nb}B",
                          n_flashes=0, n_beeps=nb, beep_soa_ms=soa if nb == 2 else 0,
                          flash_soa_ms=0, is_catch=0))
-    # Cœur du plan : 2 (flashs) x 3 (bips), SOA bips = 57 ms, SOA flashs = 50 ms
+    # Plan 2 × 3 : SOA des bips = 57 ms, SOA des flashs = 50 ms
     for (nf, nb), reps in C.REPS_CORE.items():
         for _ in range(reps):
             rows.append(dict(block="main", part="core", condition=condition_label(nf, nb, C.CORE_BEEP_SOA_MS),
                              n_flashes=nf, n_beeps=nb,
                              beep_soa_ms=C.CORE_BEEP_SOA_MS if nb == 2 else 0,
                              flash_soa_ms=C.FLASH_SOA_MS if nf == 2 else 0, is_catch=0))
-    # Variante « écart » : 1 flash + 2 bips séparés de 200 ms
+    # Variante d'écart : 1 flash + 2 bips séparés de 200 ms
     for _ in range(C.REPS_GAP):
         rows.append(dict(block="main", part="gap", condition=condition_label(1, 2, C.GAP_BEEP_SOA_MS),
                          n_flashes=1, n_beeps=2, beep_soa_ms=C.GAP_BEEP_SOA_MS, flash_soa_ms=0, is_catch=0))
-    # Essais de contrôle faciles (attention) : 2 flashs séparés de 150 ms, sans son
+    # Contrôle d'attention : 2 flashs séparés de 150 ms, sans son
     for _ in range(C.REPS_CATCH):
         rows.append(dict(block="main", part="catch", condition=condition_label(2, 0, 0, catch=True),
                          n_flashes=2, n_beeps=0, beep_soa_ms=0,
@@ -65,6 +65,7 @@ def make_rows():
 
 
 def main():
+    """Écrit le fichier CSV des essais."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-o", "--output", default=os.path.join(HERE, "..", "experiment", "trials.csv"))
     args = parser.parse_args()

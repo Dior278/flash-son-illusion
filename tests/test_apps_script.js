@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 /*
- * Teste tools/google_apps_script.gs HORS de Google : les services Apps Script
- * (PropertiesService, LockService, ContentService, Drive, Utilities, Logger) sont simulés.
- * Vérifie : en-tête identique à CSV_COLUMNS (experiment/config.py), acceptation d'un vrai envoi
- * (tests/fixtures/sample_payload.json, produit par tests/test_upload.py), refus des envois
- * invalides, anti-doublon, absence de doGet.
+ * Teste tools/google_apps_script.gs hors de Google : les services Apps Script sont simulés.
+ * Vérifie l'en-tête CSV, l'acceptation d'un envoi valide, le refus des envois invalides,
+ * l'anti-doublon et l'absence de doGet.
  * Usage : node tests/test_apps_script.js
  */
 "use strict";
@@ -15,11 +13,13 @@ const vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 const code = fs.readFileSync(path.join(ROOT, "tools", "google_apps_script.gs"), "utf8");
 let failures = 0;
+/** Affiche le résultat d'une assertion. */
 function check(cond, msg) {
   console.log((cond ? "  ✔ " : "  ✘ ") + msg);
   if (!cond) failures++;
 }
 
+/** Construit un contexte d'exécution qui imite les services Apps Script. */
 function makeContext(token) {
   const props = {};
   const created = [];
@@ -52,7 +52,7 @@ function post(ctx, body) {
   return JSON.parse(ctx.doPost({ postData: { contents: raw } }).text);
 }
 
-// 1. En-tête : identique à config.py
+// 1. En-tête identique à config.py
 const cfg = fs.readFileSync(path.join(ROOT, "experiment", "config.py"), "utf8");
 const block = cfg.match(/CSV_COLUMNS\s*=\s*\[([\s\S]*?)\]/)[1];
 const pyCols = [...block.replace(/#.*$/gm, "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
@@ -62,7 +62,7 @@ check(JSON.stringify(pyCols) === JSON.stringify(Array.from(c0.EXPECTED_COLUMNS))
 check(typeof c0.doGet === "undefined", "pas de doGet (aucune lecture possible par le Web)");
 check(c0.MAX_BYTES <= 200000, "taille maximale ≤ 200 Ko");
 
-// 2. Envoi valide (vrai corps produit par le navigateur)
+// 2. Envoi valide
 const sample = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "sample_payload.json"), "utf8"));
 let { ctx, props, created } = makeContext("test-token");
 let r = post(ctx, sample);
@@ -115,7 +115,7 @@ bad("session_id incohérent dans les lignes", (b) => editCell(b, sidCol, "209901
 bad("aucune ligne de données", (b) => { b.csv = lines[0] + "\n"; return b; }, "invalid:rows");
 bad("trop de lignes", (b) => { b.csv = lines[0] + "\n" + Array(202).fill(lines[1]).join("\n") + "\n"; return b; }, "invalid:rows");
 
-// 4. Sans jeton configuré, le même envoi passe (jeton ignoré)
+// 4. Sans jeton configuré, le même envoi est accepté
 const nt = makeContext("");
 nt.ctx.setup();
 r = post(nt.ctx, sample);

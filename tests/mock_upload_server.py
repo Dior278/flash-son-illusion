@@ -1,14 +1,7 @@
-"""Faux serveur « Apps Script » pour tester l'envoi des données sans Google.
+"""Serveur local qui imite Apps Script, pour tester l'envoi des données sans Google.
 
-Modes (attribut `mode`, modifiable pendant le test) :
-  ok      -> 200 + {"ok": true}            avec en-tête CORS
-  flaky   -> 500 les 2 premières fois, puis ok
-  nocors  -> 200 SANS en-tête CORS (le navigateur ne peut pas lire la réponse)
-  reject   -> 200 + {"ok": false, "error": "invalid:header"}
-  down     -> coupe la connexion sans répondre (erreur réseau)
-  notfound -> 404 + page HTML (CORS ouvert, pour simuler un script retiré)
-  html     -> 200 + page HTML d'erreur (CORS ouvert)
-Toutes les requêtes reçues sont gardées dans `requests` (en-têtes + corps).
+Modes (attribut mode) : ok, flaky, nocors, reject, down, notfound, html.
+Les requêtes reçues sont conservées dans requests.
 """
 import http.server
 import json
@@ -17,7 +10,10 @@ import threading
 
 
 class MockUpload:
+    """Serveur HTTP local dont le comportement est choisi par l'attribut mode."""
+
     def __init__(self):
+        """Démarre le serveur sur un port local disponible."""
         self.mode = "ok"
         self.requests = []
         self.flaky_count = 0
@@ -27,7 +23,7 @@ class MockUpload:
             def log_message(self, *a):
                 pass
 
-            def do_OPTIONS(self):   # ne devrait jamais arriver (text/plain = pas de preflight)
+            def do_OPTIONS(self):   # ne devrait pas survenir : text/plain n'entraîne pas de prévol CORS
                 outer.requests.append({"method": "OPTIONS", "headers": dict(self.headers), "body": ""})
                 self.send_response(204)
                 self.end_headers()
@@ -73,4 +69,5 @@ class MockUpload:
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def shutdown(self):
+        """Arrête le serveur local."""
         self.httpd.shutdown()

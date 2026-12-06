@@ -1,19 +1,9 @@
 #! /usr/bin/env python
-"""Génère des données SIMULÉES (faux participants) pour tester le notebook d'analyse.
+"""Génère des données simulées dans data/simulated/, pour tester le notebook d'analyse.
 
-ATTENTION : ces données sont FAUSSES. Elles servent uniquement à vérifier que la chaîne
-d'analyse fonctionne de bout en bout avant d'avoir de vraies données.
-Elles sont écrites dans data/simulated/ (jamais dans data/raw/), et tous les
-identifiants commencent par « SIM ».
-
-Modèle génératif (ordres de grandeur publiés : Shams et al., 2000 ; Andersen et al., 2004) :
-  * fission (1 flash + 2 bips) : P(« 2 ») = base + (1 - base) * amp * exp(-soa² / 2 sigma²),
-    donc forte à 57 ms et plus faible à 200 ms (fenêtre de largeur sigma propre à chacun) ;
-  * fusion (2 flashs + 1 bip) : P(« 1 ») augmente d'un indice de fusion, en moyenne plus faible
-    que la fission et légèrement corrélé à elle ;
-  * très bonne performance sans son et sur les essais de contrôle.
-Deux participants « à problème » testent les critères d'exclusion :
-l'avant-dernier (écouteurs Bluetooth) et le dernier (inattentif, répond au hasard).
+Les identifiants commencent par SIM. Le modèle s'inspire des ordres de grandeur de
+Shams et al. (2000) et Andersen et al. (2004) ; deux participants supplémentaires
+testent les critères d'exclusion (Bluetooth, inattention).
 
 Usage : python scripts/simulate_participants.py [-n 20] [--seed 2026]
 """
@@ -34,12 +24,13 @@ from create_trial_list import make_rows  # noqa: E402
 
 
 def simulate_participant(k, rng, kind="normal"):
+    """Simule les réponses d'un participant selon le modèle génératif décrit plus haut."""
     pid = f"SIM{k:02d}"
     session = f"SIMULATED-{k:02d}"
-    base = rng.uniform(0.02, 0.10)                              # P(« 2 ») avec 1 flash seul
-    sigma = min(260, max(80, rng.gauss(160, 40)))               # largeur de la fenêtre (ms)
-    amp = min(0.9, max(0.2, rng.gauss(0.60, 0.15)))             # force de la fission
-    p1_2f0b = rng.uniform(0.05, 0.25)                           # P(« 1 ») avec 2 flashs seuls
+    base = rng.uniform(0.02, 0.10)                              # P(« 2 ») pour 1 flash seul
+    sigma = min(260, max(80, rng.gauss(160, 40)))               # largeur de la fenêtre temporelle (ms)
+    amp = min(0.9, max(0.2, rng.gauss(0.60, 0.15)))             # amplitude de la fission
+    p1_2f0b = rng.uniform(0.05, 0.25)                           # P(« 1 ») pour 2 flashs seuls
     fusion = min(0.6, max(-0.05, rng.gauss(0.15, 0.10) + 0.3 * (amp - 0.6)))  # indice de fusion
     p2 = {"1F0B": base, "1F1B": min(1, base + rng.uniform(0, 0.05)),
           "2F0B": 1 - p1_2f0b, "2F1B": max(0.02, 1 - p1_2f0b - fusion),
@@ -47,7 +38,7 @@ def simulate_participant(k, rng, kind="normal"):
     audio_device = rng.choice(["wired", "wired", "speakers"])
     if kind == "bluetooth":
         audio_device = "bluetooth"
-        amp *= 0.3                                              # son retardé : l'illusion s'effondre
+        amp *= 0.3                                              # latence Bluetooth : l'illusion diminue
         p2["2F1B"] = p2["2F0B"]
 
     def prob_two(t):
@@ -108,6 +99,7 @@ def simulate_participant(k, rng, kind="normal"):
 
 
 def main():
+    """Écrit les CSV simulés et un fichier des paramètres réellement utilisés."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-n", type=int, default=20)
     ap.add_argument("--seed", type=int, default=2026)
@@ -115,7 +107,7 @@ def main():
     args = ap.parse_args()
     rng = random.Random(args.seed)
     os.makedirs(args.out, exist_ok=True)
-    for old in os.listdir(args.out):                      # efface les anciennes simulations
+    for old in os.listdir(args.out):                      # remplace une simulation précédente
         if old.endswith("_SIMULATED.csv") or old == "ground_truth_SIMULATED.txt":
             os.remove(os.path.join(args.out, old))
     truth = []

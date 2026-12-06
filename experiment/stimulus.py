@@ -1,12 +1,4 @@
-"""Un essai audio-visuel (flashs + bips), exécuté image par image dans requestAnimationFrame.
-
-Synchronisation son-image (détails dans docs/TECHNIQUE.md, section « Timing ») :
-  1. on estime la période de rafraîchissement de l'écran (médiane de 120 images) ;
-  2. ~250 ms avant le flash, on fixe son image sur la grille des rafraîchissements ;
-  3. on convertit l'instant d'affichage prévu dans l'horloge audio et on programme
-     les bips à l'avance (pas de gigue liée à Python) ;
-  4. on enregistre ce qui s'est réellement passé (retard du flash, images perdues...).
-"""
+"""Présentation d'un essai audio-visuel, image par image, via requestAnimationFrame."""
 import statistics
 
 from js import document
@@ -18,12 +10,12 @@ from browser import is_null, loop
 class StimTrial:
     """Présente n flashs et n bips, puis affiche la question.
 
-    Événements relatifs à l'instant d'affichage du 1er flash (t = 0) :
-      flashs : 0 et, si 2 flashs, k images plus tard (k = arrondi(SOA / période))
-      bips   : 0 et, si 2 bips, beep_soa_ms plus tard
+    Instants relatifs à l'affichage du premier flash (t = 0) : flashs à 0 et,
+    s'il y en a deux, k images plus tard ; bips à 0 et, s'il y en a deux, après beep_soa_ms.
     """
 
     def __init__(self, exp, n_flashes, n_beeps, beep_soa_ms, flash_soa_ms, iti_ms, prompt_lines):
+        """Prépare les paramètres temporels d'un essai."""
         self.exp, self.stage, self.audio = exp, exp.stage, exp.audio
         self.nf, self.nb = n_flashes, n_beeps
         self.beep_soa = beep_soa_ms
@@ -47,6 +39,7 @@ class StimTrial:
         self.hidden_at_start = exp.hidden_count
 
     def plan(self, ts):
+        """Programme les instants d'affichage des flashs et de déclenchement des bips."""
         P = self.P
         lead_frames = max(2, int(round(C.AUDIO_LEAD_MS / P)))
         self.T_draw = ts + lead_frames * P
@@ -73,6 +66,7 @@ class StimTrial:
         self.end_ts = self.T_draw + max(flash_ends, beep_ends) + C.POST_STIM_MS
 
     def on_frame(self, ts):
+        """Traite une image : fixation, flashs, puis question."""
         st = self.stage
         P = self.P
         if self.t_start is None:
@@ -110,6 +104,7 @@ class StimTrial:
         return True
 
     def finish(self):
+        """Calcule les diagnostics de timing et termine l'essai."""
         P = self.P
         d = self.diag
         d["frame_ms"] = P
@@ -128,7 +123,7 @@ class StimTrial:
         ints = [b - a for a, b in zip(fr[:-1], fr[1:])]
         d["max_frame_interval_ms"] = max(ints) if ints else float("nan")
         d["n_dropped_frames"] = sum(max(0, int(round(i / P)) - 1) for i in ints if i > C.DROPPED_FRAME_FACTOR * P)
-        # décalage estimé son - image pour le 1er événement (négatif = son en avance)
+        # décalage estimé son−image pour le premier événement (négatif : son en avance)
         if self.nb > 0:
             ref = self.flash_on[0] if self.flash_on else self.T_draw
             d["av_offset_est_ms"] = self.T_draw - ref
@@ -146,5 +141,6 @@ class StimTrial:
             self.fut.set_result(d)
 
     async def run(self):
+        """Lance l'essai et attend sa fin."""
         self.exp.frames.run(self.on_frame)
         return await self.fut
